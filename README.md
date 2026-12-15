@@ -130,8 +130,6 @@ Save [`skills/url2mcp/SKILL.md`](./skills/url2mcp/SKILL.md) into your team's Fir
 - **Bounded hosted credit controls:** Credit usage is logged by trigger source in D1 (`GET /api/telemetry`).
   When the daily hosted budget cap is reached, incoming `/api/heal/:slug` drift webhooks still archive raw events at `$0` and defer cleanly to `status = 'queued'` with a hard `MAX_HEAL_DEPTH = 2` cap.
 - **Testing locally:** Run `npm test` to execute all Vitest suites, `SKILL.md` drift checks, and TypeScript checks.
-- **Disclosure:** Built for the Firecrawl Ambassador Program.
-  Links to [firecrawl.dev](https://www.firecrawl.dev) may use Ambassador/Affiliate attribution.
 
 ## Licence
 

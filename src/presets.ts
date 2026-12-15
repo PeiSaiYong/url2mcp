@@ -65,9 +65,8 @@ export function buildGeneratedSkillMarkdown(params: {
     lines.push("");
   }
 
-  lines.push("## Compliance & Disclosure");
+  lines.push("## Safety & Guardrails");
   lines.push("- Read-only public routes only; login walls, paywalls, and CAPTCHAs are never bypassed.");
-  lines.push("- Powered by Firecrawl v2 + Alexandria (disclosure: affiliate/ambassador credits may apply when using Firecrawl links).");
 
   return lines.join("\n");
 }
