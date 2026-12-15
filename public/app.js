@@ -23,20 +23,14 @@ const categoryLabels = {
   markets: "Global Markets & Macro",
 };
 
-const presets = new Map([
-  ["arena", ["Arena", "arena.svg", "AI leaderboards", "llms"]],
-  ["ollama", ["Ollama", "ollama.png", "Model library", "llms"]],
-  ["vllm", ["vLLM", "vllm.svg", "LLM serving docs", "llms"]],
-  ["bis", ["BIS", "bis.svg", "Global central banks", "fintech"]],
-  ["ecb", ["ECB", "ecb.svg", "Eurozone & FX rates", "fintech"]],
-  ["hkma", ["HKMA", "hkma.svg", "APAC fintech & rails", "fintech"]],
-  ["lobsters", ["Lobsters", "lobsters.svg", "Zero-hype tech news", "tech-news"]],
-  ["ycombinator", ["Y Combinator", "ycombinator.png", "Startup directory", "tech-news"]],
-  ["astral", ["Astral", "astral.png", "Python toolchain", "tech-news"]],
-  ["federal-reserve", ["Federal Reserve", "federal-reserve.svg", "FOMC & policy", "markets"]],
-  ["nasdaq-trader", ["Nasdaq Trader", "nasdaq-trader.svg", "Live equity halts", "markets"]],
-  ["federal-register", ["Federal Register", "federal-register.svg", "US federal filings", "markets"]],
-]);
+// The directory still links to each MCP manifest if the catalog cannot load.
+// After it arrives, the same names and artwork label the interactive picker.
+const presets = new Map(Array.from($("preset-list").querySelectorAll("a"), link => [
+  link.dataset.slug,
+  [link.querySelector("strong").textContent,
+    link.querySelector("img").getAttribute("src").split("/").pop(),
+    link.querySelector("small").textContent, link.dataset.group],
+]));
 
 function element(tag, text, className) {
   const item = document.createElement(tag);
@@ -116,6 +110,136 @@ function isCachedRoutesTool(server, tool) {
 }
 
 // Navigation and appearance
+// The diagram controls the same selection as the playground. Endpoints come
+// from the active origin so development, review and self-hosted installs work.
+const sourceNodes = Array.from(document.querySelectorAll("[data-source]"));
+const integrationLinks = Array.from(document.querySelectorAll("[data-client]"));
+const clientHints = {
+  claude: "Run the command, then open /mcp in Claude Code to check the connection.",
+  cursor: "Merge the entry into mcpServers in your project’s .cursor/mcp.json. Enable it in Cursor settings.",
+  antigravity: "Open Manage MCP Servers, choose View raw config and merge the entry into mcpServers.",
+  curl: "Run this request in a terminal to inspect the JSON response.",
+  cli: "Run these commands from the cloned URL2MCP repository with Node.js installed.",
+  skill: "Save the instructions in a SKILL.md file for your agent.",
+};
+// Every example below corresponds to the tool's public, keyless sample.
+const agentPrompts = {
+  search_yc_companies: "Find up to five healthcare startups in the Y Combinator directory. What does each one build?",
+  get_yc_company_profile: "Look up Legion Health in the Y Combinator directory and summarize its company profile.",
+  list_yc_company_jobs: "Which roles does Legion Health list on Y Combinator?",
+  get_arena_leaderboard: "Which ten models lead the agent category on Arena?",
+  compare_arena_models: "Compare Claude Fable 5.2 and Gemini 4 Neon in the saved Arena results. Which costs less per task?",
+  list_arena_new_releases: "Summarize the new model releases listed on Arena.",
+  search_ollama_models: "Find coding models in the Ollama library and compare their available sizes.",
+  get_ollama_model_spec: "What are the specifications for qwen3-coder:30b in the Ollama library?",
+  list_ollama_quantization_tags: "Which quantization options does Ollama offer for qwen3-coder?",
+  search_vllm_supported_models: "Find DeepSeek models supported by vLLM and list their architectures.",
+  search_vllm_docs: "Which vLLM documentation pages cover tool calling?",
+  get_vllm_guide: "Summarize the setup steps in the vLLM tool calling guide.",
+  list_bis_press_releases: "Find BIS press releases on Basel standards and summarize each in a sentence.",
+  list_central_banker_speeches: "Which central bank speeches in the BIS archive mention AI?",
+  read_bis_publication: "Summarize the BIS assessment of Hong Kong’s compliance with Basel III credit and operational risk rules.",
+  list_ecb_press_releases: "Summarize recent European Central Bank press releases and give their dates.",
+  get_ecb_fx_reference_rates: "Show the ECB euro reference rates for USD, JPY, GBP and CHF, with the date of the data.",
+  read_ecb_release: "What did the ECB announce about the design of euro banknotes on 14 December 2026? Link to the release.",
+  list_hkma_press_releases: "Which Hong Kong Monetary Authority press releases cover payments?",
+  list_hkma_circulars_and_speeches: "List the latest HKMA speech from the saved snapshot with its date and link.",
+  read_hkma_release: "How does the HKEX and HKMA payment system support after-hours trading? Cite the 15 December 2026 release.",
+  list_lobsters_frontpage: "Summarize the hottest stories on the Lobsters front page.",
+  list_lobsters_by_tag: "Find Lobsters stories tagged AI from the saved snapshot. Include their titles and links.",
+  get_lobsters_story_thread: "Summarize the main points in Lobsters discussion 3dxee8.",
+  lookup_uv_cli_command: "What does uv sync do? Give me one example from the Astral docs.",
+  search_astral_docs: "Find how to suppress a diagnostic in the Astral ty documentation.",
+  get_astral_guide: "Summarize the uv guide to working with projects.",
+  list_fed_press_releases: "List recent Federal Reserve monetary policy releases with dates and links.",
+  search_fed_announcements: "Find Federal Reserve announcements about the FOMC and group them by date.",
+  read_fed_release: "Summarize the Federal Reserve monetary policy release from 9 December 2026.",
+  list_equity_trade_halts: "List recent Nasdaq trading halts from the saved snapshot. Include the date.",
+  get_ticker_halt_status: "What does the Nasdaq snapshot say about halts for ABSI, and when was it captured?",
+  explain_halt_reason_code: "What does Nasdaq halt reason LUDP mean?",
+  search_federal_documents: "Search Federal Register documents matching \"Department of Justice\" in the saved snapshot. Include links.",
+  get_federal_document_detail: "Summarize Federal Register document 2026-25444 and identify the issuing agency.",
+  list_open_comment_rules: "List Federal Register filings currently open for public comment in the saved data, along with their deadlines.",
+};
+function renderAgentPrompt(tab, target) {
+  const supported = ["claude", "cursor", "antigravity"].includes(tab);
+  const tool = state.server.isPreset ? getTool() : target.isBundle ? state.servers.find(s => s.isPreset)?.tools[0] : null;
+  const prompt = tool && Object.hasOwn(agentPrompts, tool.name) ? agentPrompts[tool.name] : "";
+  $("prompt-example").hidden = !supported || !prompt;
+  $("sample-prompt").textContent = $("prompt-example").hidden ? "" : prompt;
+}
+
+function reflectSource(server) {
+  for (const button of sourceNodes) {
+    const match = state.servers.find(s => s.slug === button.dataset.source && s.isPreset);
+    button.disabled = !match;
+    button.setAttribute("aria-pressed", String(match?.slug === server.slug));
+  }
+  const info = server.isPreset && presets.get(server.slug);
+  $("server-icon").src = info ? "/presets/" + info[1] : "/mark.svg";
+  $("preview-name").textContent = displayName(server);
+  $("preview-path").textContent = "/mcp/" + server.slug;
+  $("preview-copy").disabled = false;
+  $("preview-copy").setAttribute("aria-label", "Copy " + displayName(server) + " MCP endpoint");
+  $("preview-open").setAttribute("aria-label", "Open " + displayName(server) + " in the playground");
+  $("preview-open").href = serverLink(server);
+  $("preview-open").title = `${displayName(server)} · ${endpoint()}`;
+  $("preview-copy").title = `Copy ${endpoint()}`;
+  $("source-select").value = server.slug;
+  const categoryScope = document.querySelector('[data-scope="category"]');
+  categoryScope.disabled = !info;
+  categoryScope.title = info ? categoryLabels[info[3]] : "Choose a preset to connect its category";
+  if (state.exportScope === "category" && !info) state.exportScope = "server";
+  updateScopes();
+}
+function updateScopes() {
+  for (const button of $("export-scope").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.scope === state.exportScope));
+  }
+}
+function serverLink(server) {
+  const url = new URL(location.href);
+  url.hash = "playground";
+  url.searchParams.set(server.isPreset ? "preset" : "server", server.slug);
+  url.searchParams.delete(server.isPreset ? "server" : "preset");
+  return url.href;
+}
+function changeSource(slug) {
+  const source = state.servers.find(server => server.slug === slug);
+  if (source) selectServer(source);
+}
+for (const button of sourceNodes) {
+  button.addEventListener("click", () => changeSource(button.dataset.source));
+}
+$("preview-open").addEventListener("click", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  if (state.server) history.replaceState(null, "", serverLink(state.server));
+  $("playground").scrollIntoView({ behavior: "smooth" });
+});
+$("preview-copy").addEventListener("click", event => {
+  const url = state.server ? endpoint() : `${location.origin}${$("preview-path").textContent.trim()}`;
+  void copyText(url, event.currentTarget);
+});
+$("source-select").addEventListener("change", event => changeSource(event.target.value));
+for (const link of integrationLinks) {
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    document.querySelector('[data-tab="' + link.dataset.client + '"]').click();
+  });
+}
+$("back-to-compiler").addEventListener("click", () => $("target-url-input").focus({ preventScroll: true }));
+$("options-toggle").addEventListener("click", event => {
+  const options = $("compile-options");
+  options.hidden = !options.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!options.hidden));
+  if (options.hidden) dismissHelp();
+});
+$("compile-options").addEventListener("change", () => {
+  const count = $("compile-options").querySelectorAll("input:checked").length;
+  $("options-toggle").querySelector("span").textContent = count ? "Options (" + count + ")" : "Options";
+});
+
 const menu = $("topnav");
 function setMenu(open) {
   menu.classList.toggle("open", open);
@@ -189,10 +313,44 @@ window.addEventListener("hashchange", updateNav);
 window.addEventListener("resize", updateNav);
 
 const root = document.documentElement;
+const world = document.querySelector(".world");
+const lightColors = JSON.parse(world.dataset.fxPalette);
+function updateWorld() {
+  const dark = root.dataset.theme === "dark";
+  const colors = dark
+    ? { bg: "#111110", ink: "#ff7e37", accent: "#ff8338", surface: "#231811", muted: "#c07550" }
+    : lightColors;
+  world.dataset.fxPalette = JSON.stringify(colors);
+  world.__fx?.setPalette(colors);
+  root.dataset.mode = dark ? "dark" : "light";
+}
+updateWorld();
+new MutationObserver(() => {
+  if (world.hasAttribute("data-fx-mounted")) updateWorld();
+}).observe(world, { attributes: true, attributeFilter: ["data-fx-mounted"] });
+
+// A flattened still only captures the first canvas of this layered globe.
+// Keep dots and arcs visible on phones (<= 639px) where system.js uses the static path, with the clock paused.
+if (window.matchMedia?.("(max-width: 639px)").matches) {
+  const restoreLayers = async () => {
+    if (!world.__fx?.baked) return;
+    const { mount } = await import("/assets/effects/fx.js");
+    if (!world.__fx?.baked) return;
+    const still = await mount(world, world.dataset.fx, {
+      params: JSON.parse(world.dataset.fxParams),
+      palette: JSON.parse(world.dataset.fxPalette),
+      seed: world.dataset.fxSeed,
+    });
+    still.pause();
+  };
+  new MutationObserver(restoreLayers).observe(world, { childList: true });
+  void restoreLayers();
+}
 $("theme-toggle").setAttribute("aria-pressed", String(root.dataset.theme === "dark"));
 $("theme-toggle").addEventListener("click", () => {
   const dark = root.dataset.theme !== "dark";
   root.dataset.theme = dark ? "dark" : "light";
+  updateWorld();
   document.querySelector('meta[name="theme-color"]').content = dark ? "#111110" : "#ffffff";
   $("theme-toggle").setAttribute("aria-pressed", String(dark));
   try { localStorage.setItem("url2mcp-theme", root.dataset.theme); } catch {}
@@ -231,12 +389,22 @@ function openKey(action = "", reasonText = "") {
     action === "live" ? "Use key & run" : state.key ? "Replace key" : "Use key";
   $("key-dialog").showModal();
 }
+function neededLiveCreditsForTool() {
+  return state.server?.slug === "ycombinator" &&
+    getTool()?.name === "search_yc_companies" &&
+    Boolean($("arg-batch")?.value?.trim())
+    ? 3
+    : 1;
+}
 function updateCompileCostLabel() {
+  const freshNote = $("fresh-cost-note");
   if (state.key) {
     $("compile-cost").textContent = "Using your Firecrawl key (tab memory only)";
+    if (freshNote) freshNote.textContent = "(uses your key)";
     return;
   }
   if (state.hostedConfigured === true) {
+    const liveNeeded = neededLiveCreditsForTool();
     if (state.trialRemaining >= 2) {
       $("compile-cost").textContent = `Free trial: ${credits(state.trialRemaining)} left today (no key needed)`;
     } else if (state.trialRemaining === 1) {
@@ -244,9 +412,19 @@ function updateCompileCostLabel() {
     } else {
       $("compile-cost").textContent = "Free trial used today - add your Firecrawl key";
     }
+    if (freshNote) {
+      if (state.trialRemaining >= liveNeeded) {
+        freshNote.textContent = liveNeeded > 1 ? `(free trial: ${credits(liveNeeded)})` : "(free trial available)";
+      } else if (state.trialRemaining > 0) {
+        freshNote.textContent = `(${credits(liveNeeded)} needed - add key)`;
+      } else {
+        freshNote.textContent = "(uses credits)";
+      }
+    }
     return;
   }
   $("compile-cost").textContent = "New sites need a Firecrawl key";
+  if (freshNote) freshNote.textContent = "(uses credits)";
 }
 function formatServerBreakdown() {
   const total = state.total ?? state.servers.length;
@@ -270,6 +448,7 @@ function showKey(visible) {
 function useKey(key) {
   state.key = key;
   $("toggle-key-btn").classList.toggle("has-key", Boolean(key));
+  $("toggle-key-btn").querySelector("span").textContent = key ? "Key active" : "Firecrawl key";
   $("toggle-key-btn").title = key ? "Edit or clear your Firecrawl key" : "Add your Firecrawl key";
   $("toggle-key-btn").setAttribute("aria-label", key ? "Edit or clear Firecrawl key" : "Add Firecrawl key");
   updateCompileCostLabel();
@@ -321,6 +500,7 @@ function renderServers() {
 
   for (const tabBtn of $("category-tabs").children) {
     const cat = tabBtn.dataset.category;
+    tabBtn.disabled = !builtIn.length;
     tabBtn.setAttribute("aria-pressed", String(cat === state.category));
     const badge = tabBtn.querySelector("span");
     if (badge) {
@@ -335,8 +515,18 @@ function renderServers() {
     ? builtIn
     : builtIn.filter((server) => (server.category || presets.get(server.slug)?.[3]) === state.category);
 
+  // The compact picker groups both types of source into one native menu.
+  const picker = $("source-select");
+  picker.disabled = !visiblePresets.length && !custom.length;
+  picker.labels[0].textContent = custom.length ? "Source" : "Presets";
+  picker.replaceChildren(new Option(custom.length ? "Choose a server" : "Choose a preset", ""));
+  picker.options[0].disabled = true;
+  const presetGroup = document.createElement("optgroup");
+  presetGroup.label = "Presets";
+  picker.append(presetGroup);
   $("preset-list").replaceChildren();
   for (const server of visiblePresets) {
+    presetGroup.append(new Option(displayName(server), server.slug));
     const btn = element("button", undefined, "preset");
     btn.type = "button";
     btn.dataset.slug = server.slug;
@@ -357,8 +547,17 @@ function renderServers() {
     btn.addEventListener("click", () => selectServer(server));
     $("preset-list").append(btn);
   }
+  if (custom.length) {
+    const publicGroup = document.createElement("optgroup");
+    publicGroup.label = "Public servers";
+    for (const server of custom) {
+      publicGroup.append(new Option(`${server.title} · ${server.slug}`, server.slug));
+    }
+    picker.append(publicGroup);
+  }
+  picker.value = state.server?.slug || "";
   $("custom-servers").hidden = custom.length === 0;
-  $("playground-subtitle").textContent = custom.length ? "Choose a preset or a public server" : "Try a free example from a saved snapshot";
+  $("playground-subtitle").textContent = custom.length ? "Choose a preset or a public server. Saved examples run without a key." : "Choose a preset and run a saved example without a key.";
   $("custom-select").replaceChildren(new Option("Choose a server", ""));
   $("custom-select").options[0].disabled = true;
   for (const server of custom) {
@@ -367,7 +566,7 @@ function renderServers() {
 }
 $("category-tabs").addEventListener("click", (event) => {
   const target = event.target.closest("[data-category]");
-  if (!target) return;
+  if (!target || target.disabled || !state.servers.length) return;
   const nextCategory = target.dataset.category;
   if (!nextCategory) return;
   state.category = nextCategory;
@@ -456,6 +655,14 @@ function selectedToolName(server) {
 }
 
 function selectServer(server, updateUrl = true) {
+  if (!server) return;
+  if (state.category !== "all" && (server.category || presets.get(server.slug)?.[3]) !== state.category) {
+    state.category = "all";
+    const url = new URL(location.href);
+    url.searchParams.delete("category");
+    history.replaceState(null, "", url);
+    renderServers();
+  }
   state.server = server;
   $("server-alert").hidden = true;
   if (updateUrl) {
@@ -469,9 +676,16 @@ function selectServer(server, updateUrl = true) {
   for (const button of $("preset-list").children) {
     button.setAttribute("aria-pressed", String(button.dataset.slug === server.slug));
   }
+  reflectSource(server);
+  const chosen = $("preset-list").querySelector('[aria-pressed="true"]');
+  const rail = $("preset-list");
+  if (chosen && rail.clientHeight && (chosen.offsetTop < rail.scrollTop ||
+      chosen.offsetTop + chosen.offsetHeight > rail.scrollTop + rail.clientHeight)) {
+    rail.scrollTop = chosen.offsetTop - Math.max(0, (rail.clientHeight - chosen.offsetHeight) / 2);
+  }
   $("custom-select").value = server.isPreset ? "" : server.slug;
   $("workspace").hidden = false;
-  $("active-server-title").textContent = server.title.replace(/ \(Alexandria-Bound\)$/, "");
+  $("active-server-title").textContent = displayName(server);
   $("mcp-endpoint-tag").textContent = `/mcp/${server.slug}`;
   $("copy-endpoint-btn").setAttribute("aria-label", `Copy endpoint /mcp/${server.slug}`);
   const status = $("active-server-status");
@@ -517,7 +731,7 @@ async function loadServers() {
     if (slug && state.server.slug !== slug) {
       showNotice("server-alert", "This server isn’t available. Showing a starter preset instead.");
     }
-    if (["#export-deck", "#privacy-deck", "#telemetry-deck", "#self-host"].includes(location.hash) && window.scrollY > 0) {
+    if (["#playground", "#export-deck", "#privacy-deck", "#telemetry-deck", "#self-host"].includes(location.hash) && window.scrollY > 0) {
       $(location.hash.slice(1)).scrollIntoView({ behavior: "instant" });
     }
   } catch {
@@ -531,7 +745,7 @@ async function loadServers() {
 
 // Tool controls are generated from each server's schema.
 function getTool() {
-  return state.server.tools.find((tool) => tool.name === $("tool-selector").value);
+  return state.server?.tools.find((tool) => tool.name === $("tool-selector").value);
 }
 
 function renderTool() {
@@ -569,6 +783,7 @@ function renderTool() {
     args.append(group);
   }
   if (tool && !args.childElementCount) args.append(element("p", "No arguments needed.", "helper"));
+  updateCompileCostLabel();
   renderExport();
   // Compilation saves a sample route list. Only load keyless results automatically.
   if (tool && state.server.status === "verified" && (state.server.isPreset || isCachedRoutesTool(state.server, tool))) {
@@ -582,6 +797,7 @@ $("reset-sample").addEventListener("click", () => {
 $("tool-call-form").addEventListener("input", (event) => {
   if (event.target === $("tool-selector")) return;
   $("reset-sample").hidden = false;
+  updateCompileCostLabel();
   resetOutput();
 });
 $("tool-selector").addEventListener("change", () => {
@@ -589,28 +805,36 @@ $("tool-selector").addEventListener("change", () => {
   url.searchParams.set(state.server.isPreset ? "preset" : "server", state.server.slug);
   url.searchParams.set("tool", getTool().name);
   history.replaceState(null, "", url);
+  $("preview-open").href = serverLink(state.server);
   renderTool();
 });
 
 
-// Keep code output as text, including strings returned by external sites.
-function renderJSON(pre, value) {
-  const formatted = JSON.stringify(value, null, 2);
-  if (formatted.length > 100_000) {
-    pre.textContent = formatted;
-    return;
-  }
+// Keep one text node for selecting and copying a response, even for a long list of results.
+// The browser paints syntax with ranges. Unformatted text is the fallback on older browsers.
+function clearSyntax(pre) {
+  if (!window.CSS?.highlights) return;
+  for (const type of ["key","string","literal"]) CSS.highlights.delete(pre.id + "-" + type);
+}
+
+function renderJSONText(pre, formatted) {
+  clearSyntax(pre);
+  pre.textContent = formatted;
+  if (formatted.length > 100_000 || !window.CSS?.highlights || !window.Highlight || !window.StaticRange) return;
+  const node = pre.firstChild;
+  const groups = { key:new Highlight(), string:new Highlight(), literal:new Highlight() };
   const tokens = /"(?:\\.|[^"\\])*"|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi;
-  pre.replaceChildren();
-  let end = 0;
   for (const match of formatted.matchAll(tokens)) {
     const text = match[0];
-    if (match.index > end) pre.append(formatted.slice(end, match.index));
-    end = match.index + text.length;
+    const end = match.index + text.length;
     const type = text.startsWith('"') ? (formatted[end] === ":" ? "key" : "string") : "literal";
-    pre.append(element("span", text, `json-${type}`));
+    groups[type].add(new StaticRange({startContainer:node, startOffset:match.index, endContainer:node, endOffset:end}));
   }
-  pre.append(formatted.slice(end));
+  for (const [type, highlights] of Object.entries(groups)) CSS.highlights.set(pre.id + "-" + type, highlights);
+}
+
+function renderJSON(pre, value) {
+  renderJSONText(pre, JSON.stringify(value, null, 2));
 }
 
 function resetOutput() {
@@ -619,6 +843,7 @@ function resetOutput() {
   $("response-status").textContent = "";
   $("response-status").className = "";
   $("call-receipt-strip").hidden = true;
+  clearSyntax($("tool-output"));
   $("tool-output").textContent = "Run the tool to see its JSON response.";
   $("copy-output-btn").disabled = $("expand-btn").disabled = true;
   setBusy($("run-tool-btn"), false, "Run tool");
@@ -729,9 +954,13 @@ $("tool-call-form").addEventListener("submit", (event) => {
   void runTool(args, includeKey);
 });
 $("expand-btn").addEventListener("click", () => {
-  $("expanded-output").replaceChildren(...$("tool-output").cloneNode(true).childNodes);
+  renderJSONText($("expanded-output"), $("tool-output").textContent);
   $("output-dialog").showModal();
   $("expanded-output").scrollTo(0, 0);
+});
+$("output-dialog").addEventListener("close", () => {
+  clearSyntax($("expanded-output"));
+  $("expanded-output").replaceChildren();
 });
 for (const button of document.querySelectorAll(".copy-output")) {
   button.addEventListener("click", () => copyText($("tool-output").textContent, button));
@@ -801,7 +1030,7 @@ $("compile-form").addEventListener("submit", async (event) => {
     }, !canReuse));
     const data = await res.json();
     if (!res.ok || !data.ok) {
-      if (data.code === "firecrawl_key_required") {
+      if (data.code === "firecrawl_key_required" || (!state.key && (data.code === "byok_required_for_monitor" || data.code === "byok_required_for_interact"))) {
         openKey("compile");
         return;
       }
@@ -872,7 +1101,7 @@ function activeExportTarget() {
   if (state.exportScope === "hub") {
     return {
       slug: "hub",
-      label: `all ${state.presetCount} presets hub`,
+      label: `all ${state.presetCount} presets`,
       url: `${location.origin}/mcp/hub`,
       isBundle: true,
     };
@@ -908,8 +1137,11 @@ function renderExport() {
   const tab = state.exportTab;
   const name = `url2mcp-${slug}`;
   const code = $("export-code");
+  clearSyntax(code);
   const caption = $("export-caption");
   $("connect-server").textContent = target.label;
+  $("client-hint").textContent = clientHints[tab];
+  renderAgentPrompt(tab, target);
   if (tab === "claude") {
     caption.textContent = "Run in your terminal";
     code.textContent = `claude mcp add --transport http ${name} ${targetUrl}`;
@@ -978,7 +1210,7 @@ $("export-scope").addEventListener("click", (event) => {
   const target = event.target.closest("[data-scope]");
   if (!target) return;
   state.exportScope = target.dataset.scope;
-  for (const btn of $("export-scope").children) btn.setAttribute("aria-pressed", String(btn === target));
+  updateScopes();
   if (state.server) renderExport();
 });
 $("export-tabs").addEventListener("click", (event) => {
@@ -1054,6 +1286,7 @@ $("confirm-drift").addEventListener("click", async () => {
   const slug = $("drift-dialog").dataset.slug || state.server.slug;
   $("drift-dialog").close();
   $("test-drift-btn").disabled = true;
+  $("test-drift-btn").setAttribute("aria-busy", "true");
   const note = $("drift-test-note");
   note.textContent = "Sending test event…";
   try {
@@ -1077,6 +1310,7 @@ $("confirm-drift").addEventListener("click", async () => {
     note.textContent = "Couldn’t send the test event.";
   } finally {
     $("test-drift-btn").disabled = false;
+    $("test-drift-btn").setAttribute("aria-busy", "false");
   }
 });
 
@@ -1109,7 +1343,15 @@ function restoreLocation() {
   chooseSetup(query.get("setup") === "cloudflare" ? "cloudflare" : "local");
   if (!state.servers.length) return;
   const slug = query.get("server") || query.get("preset");
-  const server = state.servers.find(s => s.slug === slug) || state.servers[0];
+  const category = query.get("category");
+  const next = Object.hasOwn(categoryLabels, category) ? category : "all";
+  if (state.category !== next) {
+    state.category = next;
+    renderServers();
+  }
+  const server = state.servers.find(s => s.slug === slug) ||
+    state.servers.find(s => s.isPreset && (next === "all" || (s.category || presets.get(s.slug)?.[3]) === next)) ||
+    state.servers[0];
   // A jump to another section alone must preserve typed arguments and live results.
   if (state.server?.slug !== server.slug || $("tool-selector").value !== selectedToolName(server)) {
     if ($("output-dialog").open) $("output-dialog").close();

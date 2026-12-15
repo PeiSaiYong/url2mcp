@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#1B365D"/>
-  <path d="M32 13L50 22V26H14V22L32 13Z" fill="#D4AF37"/>
-  <rect x="18" y="29" width="5" height="15" rx="1.5" fill="#FFFFFF"/>
-  <rect x="29.5" y="29" width="5" height="15" rx="1.5" fill="#FFFFFF"/>
-  <rect x="41" y="29" width="5" height="15" rx="1.5" fill="#FFFFFF"/>
-  <rect x="14" y="46.5" width="36" height="4" rx="2" fill="#D4AF37"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#1B365D"></rect>
+  <path d="M32 13L50 22V26H14V22L32 13Z" fill="#D4AF37"></path>
+  <rect x="18" y="29" width="5" height="15" rx="1.5" fill="#FFFFFF"></rect>
+  <rect x="29.5" y="29" width="5" height="15" rx="1.5" fill="#FFFFFF"></rect>
+  <rect x="41" y="29" width="5" height="15" rx="1.5" fill="#FFFFFF"></rect>
+  <rect x="14" y="46.5" width="36" height="4" rx="2" fill="#D4AF37"></rect>
 </svg>
