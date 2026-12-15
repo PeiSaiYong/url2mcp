@@ -1,225 +1,430 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-type="software" data-motion="live">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>URL2MCP - Compile Any Public Site Into a Verified Remote MCP</title>
-    <meta
-      name="description"
-      content="Compile any public HTTPS website into a verified Streamable HTTP Remote MCP server, AXI CLI, and Firecrawl Team Skill."
-    />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>URL2MCP - Turn a public URL into an MCP server</title>
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="Build a verified, read-only MCP server from a public HTTPS URL. Try free presets, test tools and connect to Claude Code, Cursor, Antigravity or the AXI CLI." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="URL2MCP" />
+    <meta property="og:title" content="Turn a public URL into an MCP server" />
+    <meta property="og:description" content="Explore 15 read-only tools built with Firecrawl. Try the examples without an API key." />
+    <meta property="og:image" content="/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="URL2MCP connects public websites to AI clients using Firecrawl." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/assets/motion/motion.css" />
+    <script>
+      document.documentElement.classList.add("m-enter");
+      setTimeout(() => document.documentElement.classList.add("m-enter-done"), 700);
+      try {
+        if (localStorage.getItem("url2mcp-theme") === "dark") {
+          document.documentElement.dataset.theme = "dark";
+          document.querySelector('meta[name="theme-color"]').content = "#111110";
+        }
+      } catch {}
+    </script>
   </head>
   <body>
+    <a class="skip-link" href="#main">Skip to content</a>
     <header class="topbar">
       <div class="container topbar-inner">
-        <a href="/" class="brand" aria-label="URL2MCP Home">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">URL2MCP</span>
+        <a href="#compiler" class="brand" aria-label="URL2MCP home">
+          <img src="/mark.svg" width="34" height="34" alt="" />URL2MCP
         </a>
-
-        <nav class="topnav" aria-label="Primary">
-          <a href="#playground">Presets</a>
+        <nav id="topnav" aria-label="Primary">
+          <a href="#compiler" aria-current="location">Compiler</a>
+          <a href="#playground">Playground</a>
           <a href="#export-deck">Connect</a>
-          <a href="#telemetry-deck">Telemetry</a>
-          <span class="meta-tag" id="header-status-tag">5 PRESETS READY</span>
-          <button type="button" class="btn-secondary btn-sm" id="toggle-key-btn" aria-expanded="false">
-            Firecrawl Key
-          </button>
+          <a href="#telemetry-deck">Usage</a>
+          <a href="#self-host">Self-host</a>
         </nav>
-      </div>
-
-      <div class="key-drawer hidden" id="key-drawer">
-        <div class="container key-drawer-inner">
-          <div class="field-group key-field">
-            <label for="byok-key-input">Bring Your Own Firecrawl API Key (kept in memory only, never stored)</label>
-            <div class="key-input-row">
-              <input
-                id="byok-key-input"
-                type="password"
-                autocomplete="off"
-                placeholder="fc-..."
-                aria-describedby="byok-helper"
-              />
-              <button type="button" class="btn-secondary btn-sm" id="clear-key-btn">Clear</button>
-            </div>
-            <p class="field-helper" id="byok-helper">
-              Required only for compiling brand-new URLs or forcing uncached live fetches. All 5 presets run immediately with zero key.
-            </p>
-          </div>
+        <div class="header-actions">
+          <a class="icon-btn github" href="https://github.com/PeiSaiYong/url2mcp" target="_blank" rel="noopener noreferrer" aria-label="URL2MCP on GitHub" title="GitHub">
+            <svg aria-hidden="true"><use href="/icons.svg#github"/></svg>
+          </a>
+          <button class="icon-btn" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
+            <svg aria-hidden="true" class="moon"><use href="/icons.svg#moon"/></svg>
+            <svg aria-hidden="true" class="sun"><use href="/icons.svg#sun"/></svg>
+          </button>
+          <span class="vertical-rule"></span>
+          <button class="btn" id="toggle-key-btn" aria-haspopup="dialog" aria-controls="key-dialog">
+            <svg aria-hidden="true"><use href="/icons.svg#key"/></svg>
+            <span>Firecrawl key</span>
+          </button>
+          <button class="icon-btn" id="nav-toggle" aria-controls="topnav" aria-expanded="false" aria-label="Toggle navigation">
+            <svg aria-hidden="true"><use href="/icons.svg#menu"/></svg>
+          </button>
         </div>
       </div>
     </header>
 
-    <main>
-      <section class="hero" id="playground">
+    <main id="main" tabindex="-1">
+      <section id="compiler" class="hero" data-enter aria-labelledby="headline">
         <div class="container hero-grid">
-          <div class="hero-left">
-            <p class="eyebrow">FIRECRAWL V2 + ALEXANDRIA COMPILER</p>
-            <h1>Compile any public site into a verified Remote MCP.</h1>
-            <p class="hero-sub">
-              Paste any public HTTPS URL. Firecrawl maps routes, binds Alexandria contracts, smoke-tests tools, and deploys Streamable HTTP.
-            </p>
-
-            <form class="compile-form" id="compile-form" novalidate>
-              <div class="field-group">
-                <label for="target-url-input">Public HTTPS website URL</label>
-                <div class="compile-row">
-                  <input
-                    id="target-url-input"
-                    name="url"
-                    type="url"
-                    required
-                    placeholder="https://docs.astral.sh"
-                    aria-describedby="compile-helper"
-                  />
-                  <button type="submit" class="btn-primary" id="compile-submit-btn">Compile MCP</button>
-                </div>
-                <p class="field-helper" id="compile-helper">
-                  Read-only public routes only. Login walls, private IPs, and CAPTCHAs are automatically skipped or halted cleanly.
-                </p>
-                <div class="compile-options">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="opt-interact" />
-                    <span>Smoke-test in cloud browser (/interact)</span>
-                  </label>
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="opt-monitor" />
-                    <span>Arm 12h DOM-drift monitor</span>
-                  </label>
-                </div>
-                <div class="inline-alert hidden" id="compile-alert" role="alert"></div>
+          <div class="hero-copy">
+            <a class="powered" href="https://www.firecrawl.dev/" target="_blank" rel="noopener noreferrer">
+              <svg aria-hidden="true" class="flame"><use href="/icons.svg#flame"/></svg>Built with Firecrawl
+            </a>
+            <h1 id="headline" data-enter-whole>Turn a public URL <br />into an <span>MCP server.</span></h1>
+            <p>Firecrawl maps the site. URL2MCP builds read-only tools for Claude and Cursor. <a id="try-examples" href="#playground" class="example-link">Try <span id="example-count">15 tools</span> without a key</a></p>
+            <form id="compile-form" novalidate>
+              <div class="compile-label">
+                <label for="target-url-input">Website URL</label>
+                <span id="compile-cost">New sites need a Firecrawl key</span>
               </div>
-            </form>
-
-            <div class="preset-block">
-              <div class="preset-header">
-                <span class="preset-label">Verified Presets (0 credits to test)</span>
-                <span class="meta-tag" id="preset-count-tag">5 SERVERS</span>
-              </div>
-              <div class="preset-grid" id="preset-list" role="tablist" aria-label="Compiled MCP Servers"></div>
-            </div>
-          </div>
-
-          <div class="hero-right">
-            <div class="panel console-panel">
-              <div class="panel-head">
-                <div>
-                  <h2 class="panel-title" id="active-server-title">Loading verified preset...</h2>
-                  <p class="panel-sub" id="active-server-url">https://...</p>
+              <div class="compile-row">
+                <div class="url-field">
+                  <svg aria-hidden="true"><use href="/icons.svg#link"/></svg>
+                  <input id="target-url-input" name="url" type="url" aria-describedby="compile-cost public-notice" maxlength="2048" aria-errormessage="compile-alert" placeholder="https://example.com" required spellcheck="false" autocapitalize="none" autocomplete="url" />
                 </div>
-                <div class="tag-cluster" id="active-server-tags"></div>
-              </div>
-
-              <div class="stages-grid" id="verification-stages" aria-label="Compilation verification stages"></div>
-
-              <div class="divider"></div>
-
-              <div class="playground-section">
-                <div class="section-row">
-                  <h3 class="subhead">Live MCP Tool Playground</h3>
-                  <span class="meta-tag" id="mcp-endpoint-tag">/mcp/...</span>
-                </div>
-
-                <div class="tool-selector" id="tool-selector" role="tablist" aria-label="MCP Tools"></div>
-
-                <form class="tool-form" id="tool-call-form">
-                  <div class="tool-args-grid" id="tool-args-container"></div>
-                  <div class="tool-actions">
-                    <button type="submit" class="btn-primary btn-sm" id="run-tool-btn">Run tools/call</button>
-                    <label class="checkbox-label">
-                      <input type="checkbox" id="opt-fresh" />
-                      <span>Force live Firecrawl fetch (uses key)</span>
-                    </label>
-                  </div>
-                </form>
-
-                <div class="receipt-strip hidden" id="call-receipt-strip"></div>
-
-                <div class="output-frame">
-                  <div class="output-bar">
-                    <span class="mono-label">JSON-RPC 2.0 RESPONSE</span>
-                    <button type="button" class="btn-ghost btn-xs" id="copy-output-btn">Copy JSON</button>
-                  </div>
-                  <pre class="code-output" id="tool-output">Select a tool and click Run tools/call to inspect live MCP output.</pre>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="deck-section" id="export-deck">
-        <div class="container">
-          <div class="deck-head">
-            <h2>Connect in 10 seconds</h2>
-            <p class="deck-sub">
-              Every compiled site publishes a Streamable HTTP MCP URL, an AXI TOON CLI command, and a Firecrawl Team Skill with native Alexandria bindings when matched.
-            </p>
-          </div>
-
-          <div class="panel export-panel">
-            <div class="export-tabs" id="export-tabs" role="tablist" aria-label="Integration format">
-              <button type="button" class="tab-btn active" data-tab="claude" role="tab" aria-selected="true">Claude Code</button>
-              <button type="button" class="tab-btn" data-tab="cursor" role="tab" aria-selected="false">Cursor mcp.json</button>
-              <button type="button" class="tab-btn" data-tab="antigravity" role="tab" aria-selected="false">Antigravity</button>
-              <button type="button" class="tab-btn" data-tab="cli" role="tab" aria-selected="false">AXI CLI (TOON)</button>
-              <button type="button" class="tab-btn" data-tab="skill" role="tab" aria-selected="false">Firecrawl SKILL.md</button>
-            </div>
-            <div class="export-body">
-              <div class="output-bar">
-                <span class="mono-label" id="export-caption">CLAUDE CODE STREAMABLE HTTP</span>
-                <button type="button" class="btn-secondary btn-xs" id="copy-export-btn">Copy Snippet</button>
-              </div>
-              <pre class="code-output export-code" id="export-code"></pre>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="deck-section telemetry-section" id="telemetry-deck">
-        <div class="container">
-          <p class="eyebrow">PRODUCTION SEAMS &amp; CREDIT RECEIPTS</p>
-          <div class="deck-head">
-            <h2>Live spend and drift-heal telemetry</h2>
-            <p class="deck-sub">
-              Credits are grouped by trigger source in D1. Drift webhooks archive raw payloads at $0 and defer cleanly to queued status when hosted budget is paused.
-            </p>
-          </div>
-
-          <div class="telemetry-grid">
-            <div class="panel stat-card">
-              <span class="mono-label">HOSTED DAILY BUDGET</span>
-              <div class="stat-value" id="stat-budget">-</div>
-              <p class="stat-note" id="stat-budget-note">Loading live D1 credit ledger...</p>
-            </div>
-            <div class="panel stat-card">
-              <span class="mono-label">SPEND BY TRIGGER SOURCE</span>
-              <div class="stat-list" id="stat-triggers"></div>
-            </div>
-            <div class="panel stat-card">
-              <span class="mono-label">SELF-HEAL DRIFT QUEUE</span>
-              <div class="stat-list" id="stat-queue"></div>
-              <div class="stat-actions">
-                <button type="button" class="btn-secondary btn-xs" id="test-drift-btn">
-                  Test Drift Webhook on Active Server
+                <button type="submit" class="btn primary" id="compile-submit-btn">
+                  <span>Compile MCP</span>
                 </button>
               </div>
-              <p class="stat-note" id="drift-test-note"></p>
+              <div id="name-field" hidden>
+                <label for="server-slug">Server name</label>
+                <input id="server-slug" type="text" maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. product-docs" aria-describedby="name-hint" />
+                <p id="name-hint" class="helper">Use lowercase letters, numbers and hyphens. Your endpoint will be /mcp/your-name.</p>
+              </div>
+              <div class="compile-options">
+                <div class="option">
+                  <label><input type="checkbox" id="opt-interact" />Verify in browser</label>
+                  <button class="info" aria-label="About browser verification" aria-describedby="verify-help" aria-controls="verify-help" aria-expanded="false" type="button"><svg aria-hidden="true"><use href="/icons.svg#info"/></svg></button>
+                </div>
+                <div class="option">
+                  <label><input type="checkbox" id="opt-monitor" />Monitor every 12h</label>
+                  <button class="info" aria-label="About drift monitoring" aria-describedby="monitor-help" aria-controls="monitor-help" aria-expanded="false" type="button"><svg aria-hidden="true"><use href="/icons.svg#info"/></svg></button>
+                </div>
+                <span class="option-help" id="verify-help" hidden>Firecrawl verifies new builds in a browser for extra credits. Reopening a saved build skips this check.</span>
+                <span class="option-help" id="monitor-help" hidden>Firecrawl checks for changes every 12 hours using the Firecrawl account that compiles the site. Manage the monitor in that Firecrawl account.</span>
+              </div>
+              <p id="public-notice" class="helper"><svg aria-hidden="true"><use href="/icons.svg#globe"/></svg>New servers and their source URLs are public.</p>
+              <div id="compile-alert" class="notice" role="status" hidden></div>
+            </form>
+          </div>
+          <div class="illustration" data-enter-media aria-hidden="true">
+            <img src="/compiler.svg" width="600" height="424" alt="" fetchpriority="high" />
+          </div>
+        </div>
+      </section>
+
+      <section id="playground" class="container deck" aria-labelledby="playground-title" aria-busy="true">
+        <div class="section-heading">
+          <h2 id="playground-title">Playground</h2>
+          <span class="subtitle" id="playground-subtitle">Try a free example from a saved snapshot</span>
+          <span class="status" id="header-status-tag" role="status">Loading presets…</span>
+        </div>
+        <noscript>Enable JavaScript to try the presets or compile a site. You can also <a href="https://github.com/PeiSaiYong/url2mcp#readme">run the examples in a terminal</a>.</noscript>
+        <div id="preset-list" role="group" aria-label="Preset servers"></div>
+        <div id="custom-servers" hidden>
+          <label for="custom-select">Public servers</label>
+          <select id="custom-select"></select>
+        </div>
+        <div class="notice" id="server-alert" role="alert" hidden></div>
+
+        <div class="panel workspace" id="workspace" hidden>
+          <div class="server-bar">
+            <div class="server-heading">
+              <h3 id="active-server-title"></h3>
+              <span id="active-server-status" class="badge"></span>
             </div>
+            <div class="server-actions">
+              <button class="text-btn" id="verify-btn" aria-expanded="false" aria-controls="verification">
+                Build details <svg aria-hidden="true"><use href="/icons.svg#down"/></svg>
+              </button>
+              <button class="btn endpoint" id="copy-endpoint-btn" aria-label="Copy MCP endpoint" title="Copy MCP endpoint">
+                <span id="mcp-endpoint-tag"></span><svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="verification" id="verification" hidden>
+            <p id="active-server-description"></p>
+            <div class="server-meta">
+              <a id="active-server-url" target="_blank" rel="noopener noreferrer"></a>
+              <span id="active-server-tags"></span>
+              <button id="copy-demo" class="text-btn"><svg aria-hidden="true"><use href="/icons.svg#link"/></svg>Copy demo link</button>
+            </div>
+            <ol id="verification-stages" aria-label="Verification stages"></ol>
+            <details id="alexandria" hidden>
+              <summary id="alexandria-title"></summary>
+              <dl id="alexandria-tools"></dl>
+            </details>
+          </div>
+          <div class="playground-body">
+            <form id="tool-call-form">
+              <div class="field-group">
+                <div class="tool-heading">
+                  <label for="tool-selector">Tool</label>
+                  <button class="text-btn" type="button" id="reset-sample" hidden>
+                    <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>Reset example
+                  </button>
+                </div>
+                <div class="tool-field">
+                  <svg aria-hidden="true"><use href="/icons.svg#code"/></svg>
+                  <select id="tool-selector" aria-describedby="tool-help"></select>
+                </div>
+                <p id="tool-help" class="helper"></p>
+              </div>
+              <div class="args" id="tool-args-container"></div>
+              <div class="tool-actions">
+                <button type="submit" class="btn primary" id="run-tool-btn">
+                  <svg aria-hidden="true"><use href="/icons.svg#play"/></svg><span>Run tool</span>
+                </button>
+                <label><input type="checkbox" id="opt-fresh" />Live fetch <span class="muted">(uses credits)</span></label>
+              </div>
+              <div id="tool-alert" class="notice" role="alert" hidden></div>
+            </form>
+
+            <div class="response" id="response">
+              <div class="output-bar">
+                <svg aria-hidden="true"><use href="/icons.svg#json"/></svg>
+                <h4>Response</h4>
+                <span id="response-status" role="status"></span>
+                <button class="icon-btn copy-output" id="copy-output-btn" aria-label="Copy JSON" title="Copy JSON" disabled>
+                  <svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>
+                </button>
+                <button class="icon-btn" id="expand-btn" aria-label="Expand response" title="Expand response" aria-haspopup="dialog">
+                  <svg aria-hidden="true"><use href="/icons.svg#expand"/></svg>
+                </button>
+              </div>
+              <pre class="code" id="tool-output" tabindex="0" aria-label="JSON response"></pre>
+              <div id="call-receipt-strip" class="receipt" hidden></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="export-deck" class="container deck" aria-labelledby="connect-title">
+        <div class="section-heading">
+          <h2 id="connect-title">Connect</h2>
+          <span class="subtitle">Use <strong id="connect-server">the selected server</strong> in your client</span>
+        </div>
+        <div class="panel export-panel">
+          <div id="export-tabs" role="group" aria-label="Integration format">
+            <button data-tab="claude" aria-pressed="true">Claude Code</button>
+            <button data-tab="cursor" aria-pressed="false">Cursor</button>
+            <button data-tab="antigravity" aria-pressed="false">Antigravity</button>
+            <button data-tab="curl" aria-pressed="false">cURL</button>
+            <button data-tab="cli" aria-pressed="false">AXI CLI</button>
+            <button data-tab="skill" aria-pressed="false">Firecrawl Skill</button>
+          </div>
+          <div class="export-body">
+            <div class="output-bar">
+              <svg aria-hidden="true"><use href="/icons.svg#terminal"/></svg>
+              <span id="export-caption">Select a server to get its configuration</span>
+              <button class="text-btn" id="copy-export-btn" disabled>
+                <svg aria-hidden="true"><use href="/icons.svg#copy"/></svg><span>Copy</span>
+              </button>
+            </div>
+            <pre class="code" id="export-code" tabindex="0" aria-label="Configuration snippet"></pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="telemetry-deck" class="container deck" aria-labelledby="telemetry-title">
+        <div class="section-heading">
+          <h2 id="telemetry-title">Usage</h2>
+          <span class="subtitle">Activity across all public servers</span>
+          <button class="text-btn" id="refresh-stats">
+            <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>Refresh
+          </button>
+        </div>
+        <div class="notice" id="telemetry-alert" role="alert" hidden></div>
+        <div class="panel stats">
+          <div>
+            <h3>Public servers</h3>
+            <div id="stat-budget">-</div>
+            <p class="helper" id="stat-budget-note">Loading credit usage…</p>
+          </div>
+          <div>
+            <h3>Firecrawl credits used</h3>
+            <div id="stat-triggers"></div>
+          </div>
+          <div>
+            <h3>Site changes</h3>
+            <div id="stat-queue"></div>
+            <button class="btn" id="test-drift-btn" aria-haspopup="dialog" disabled>Test webhook</button>
+            <p class="helper" id="drift-test-note" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="self-host" class="container deck" aria-labelledby="setup-title">
+        <div class="section-heading">
+          <h2 id="setup-title">Self-host URL2MCP</h2>
+          <span class="subtitle">Run your own copy locally or on Cloudflare</span>
+          <a class="text-btn setup-docs" href="https://github.com/PeiSaiYong/url2mcp/blob/main/docs/SETUP.md" target="_blank" rel="noopener noreferrer">
+            <svg aria-hidden="true"><use href="/icons.svg#book"/></svg>Full guide
+          </a>
+        </div>
+        <div class="panel setup-panel">
+          <div class="setup-choices" role="group" aria-label="Choose where to host URL2MCP">
+            <button type="button" data-setup="local" aria-pressed="true" aria-controls="local-steps">
+              <svg aria-hidden="true"><use href="/icons.svg#laptop"/></svg>Local
+            </button>
+            <button type="button" data-setup="cloudflare" aria-pressed="false" aria-controls="cloudflare-steps">
+              <svg aria-hidden="true"><use href="/icons.svg#cloud"/></svg>Cloudflare Workers
+            </button>
+          </div>
+          <div class="setup-steps">
+            <div class="setup-step">
+              <div class="step-copy">
+                <h3>Install URL2MCP</h3>
+                <p>Start with <a href="https://git-scm.com/downloads" target="_blank" rel="noopener noreferrer">Git</a> and <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js 24 LTS</a>. Run these commands in a terminal.</p>
+              </div>
+              <div class="terminal">
+                <div class="output-bar">
+                  <svg aria-hidden="true"><use href="/icons.svg#terminal"/></svg>
+                  <span>Install commands</span>
+                  <button class="text-btn" type="button" data-copy="setup-install" aria-label="Copy install commands">
+                    <svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>Copy
+                  </button>
+                </div>
+                <pre class="code" id="setup-install" tabindex="0" aria-label="Install commands">git clone https://github.com/PeiSaiYong/url2mcp.git
+cd url2mcp
+npm install</pre>
+              </div>
+            </div>
+            <div id="local-steps">
+              <div class="setup-step">
+                <div class="step-copy">
+                  <h3>Run locally</h3>
+                  <p>Set up the local D1 database and start the app. Keep this terminal open while you use it.</p>
+                </div>
+                <div class="terminal">
+                  <div class="output-bar">
+                    <svg aria-hidden="true"><use href="/icons.svg#terminal"/></svg>
+                    <span>Local commands</span>
+                    <button class="text-btn" type="button" data-copy="setup-local" aria-label="Copy local commands">
+                      <svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>Copy
+                    </button>
+                  </div>
+                  <pre class="code" id="setup-local" tabindex="0" aria-label="Local commands">npm run db:migrate:local
+npm run dev</pre>
+                </div>
+              </div>
+              <div class="setup-step">
+                <div class="step-copy">
+                  <h3>Open your copy</h3>
+                  <p>Try a starter preset in your browser. The five presets work without a Firecrawl key or Cloudflare account.</p>
+                </div>
+                <a class="btn open-local" href="http://127.0.0.1:8788/" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/icons.svg#laptop"/></svg>Open 127.0.0.1:8788</a>
+              </div>
+            </div>
+            <div id="cloudflare-steps" hidden>
+              <div class="setup-step">
+                <div class="step-copy">
+                  <h3>Create your D1 database</h3>
+                  <p>Sign in to your own Cloudflare account when Wrangler opens your browser. Save the database ID it prints.</p>
+                </div>
+                <div class="terminal">
+                  <div class="output-bar">
+                    <svg aria-hidden="true"><use href="/icons.svg#terminal"/></svg>
+                    <span>Database commands</span>
+                    <button class="text-btn" type="button" data-copy="setup-d1" aria-label="Copy database commands">
+                      <svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>Copy
+                    </button>
+                  </div>
+                  <pre class="code" id="setup-d1" tabindex="0" aria-label="Database commands">npx wrangler login
+npx wrangler d1 create url2mcp-db</pre>
+                </div>
+              </div>
+              <div class="setup-step">
+                <div class="step-copy">
+                  <h3>Connect the database</h3>
+                  <p>Open <code>wrangler.jsonc</code>. Under <code>d1_databases</code>, uncomment the <code>database_id</code> line, replace the placeholder with your ID and save.</p>
+                </div>
+                <div class="terminal">
+                  <div class="output-bar"><svg aria-hidden="true"><use href="/icons.svg#code"/></svg>wrangler.jsonc</div>
+                  <pre class="code" tabindex="0" aria-label="Example database configuration">"database_id": "<em>your-database-id</em>",</pre>
+                </div>
+              </div>
+              <div class="setup-step">
+                <div class="step-copy">
+                  <h3>Deploy your Worker</h3>
+                  <p>Apply the migration, then publish to your account. Open the <code>workers.dev</code> address Wrangler prints to try a preset.</p>
+                </div>
+                <div class="terminal">
+                  <div class="output-bar">
+                    <svg aria-hidden="true"><use href="/icons.svg#terminal"/></svg>
+                    <span>Deploy commands</span>
+                    <button class="text-btn" type="button" data-copy="setup-deploy" aria-label="Copy deploy commands">
+                      <svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>Copy
+                    </button>
+                  </div>
+                  <pre class="code" id="setup-deploy" tabindex="0" aria-label="Deploy commands">npm run db:migrate:remote
+npx wrangler deploy</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="setup-note">
+            <svg aria-hidden="true" class="flame"><use href="/icons.svg#flame"/></svg>
+            <p><strong>To compile a new site,</strong> open <strong>Firecrawl Key</strong> on your own installation. Add your key there, enter a public HTTPS URL and choose <strong>Compile MCP</strong>. Firecrawl uses your credits to map and scrape the site.</p>
           </div>
         </div>
       </section>
     </main>
 
-    <footer class="footer">
+    <footer>
       <div class="container footer-inner">
-        <p class="footer-copy">
-          URL2MCP - Built on Cloudflare Workers, D1, and Firecrawl v2 + Alexandria. Read-only public web extraction only.
-        </p>
+        <div><a class="brand" href="#compiler"><img src="/mark.svg" alt="" width="24" height="24" loading="lazy"/>URL2MCP</a>
+          <p>Firecrawl v2 · Alexandria · Cloudflare Workers · D1</p>
+          <a class="text-btn" href="https://github.com/PeiSaiYong/url2mcp#readme" target="_blank" rel="noopener noreferrer">View code and guide on GitHub</a>
+        </div>
+        <p>Read-only public web extraction only. Open source under the <a href="https://github.com/PeiSaiYong/url2mcp/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT Licence</a>.</p>
       </div>
     </footer>
 
+    <dialog id="key-dialog" aria-labelledby="key-title" aria-describedby="key-description byok-helper">
+      <form id="key-form">
+        <div class="dialog-heading">
+          <h2 id="key-title">Firecrawl API key</h2>
+          <button type="button" class="icon-btn dismiss" aria-label="Close"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+        </div>
+        <p id="key-description">Compiling a site and fetching live data use your Firecrawl credits. New servers and their source URLs are public on this instance.</p>
+        <p id="pending-request" class="helper" hidden></p>
+        <div class="key-field">
+          <input id="byok-key-input" type="password" autocomplete="off" placeholder="fc-…" aria-label="Firecrawl API key" aria-describedby="byok-helper" required minlength="8" autofocus spellcheck="false" />
+          <button type="button" class="icon-btn" id="show-key" aria-label="Show key"><svg aria-hidden="true"><use href="/icons.svg#eye"/></svg></button>
+        </div>
+        <p class="helper" id="byok-helper">Your key stays in this tab’s memory and goes through URL2MCP to Firecrawl for live requests. Reload or clear it to remove it.</p>
+        <div class="dialog-actions">
+          <a class="text-btn" id="get-key-link" href="https://www.firecrawl.dev/app/api-keys" target="_blank" rel="noopener noreferrer">Get a key</a>
+          <button type="button" class="text-btn" id="clear-key-btn">Clear key</button>
+          <button class="btn primary" type="submit" id="save-key">Use key</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="output-dialog" aria-labelledby="output-title">
+      <div class="dialog-heading">
+        <h2 id="output-title">JSON response</h2>
+        <button class="text-btn copy-output"><svg aria-hidden="true"><use href="/icons.svg#copy"/></svg> Copy JSON</button>
+        <button class="icon-btn dismiss" aria-label="Close"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </div>
+      <pre class="code" id="expanded-output" aria-label="Expanded JSON response" tabindex="0"></pre>
+    </dialog>
+    <dialog id="drift-dialog" aria-labelledby="drift-title">
+      <div class="dialog-heading">
+        <h2 id="drift-title">Test drift webhook?</h2>
+        <button class="icon-btn dismiss" aria-label="Close"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </div>
+      <p>This adds a test event for <strong id="drift-server"></strong> to the public change queue. <span id="drift-billing-note">It never uses your browser Firecrawl key; if a hosted key is configured, it may run a 1-credit refresh check.</span></p>
+      <div class="dialog-actions">
+        <button class="btn dismiss">Cancel</button>
+        <button class="btn primary" id="confirm-drift">Run test</button>
+      </div>
+    </dialog>
+    <div id="copy-status" role="status" aria-live="polite"></div>
+    <script src="/assets/motion/motion.js" type="module"></script>
     <script src="/app.js" type="module"></script>
   </body>
 </html>

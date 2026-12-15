@@ -297,6 +297,10 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
     const hostedCap = getHostedCreditCap(c.env);
     const hostedUsedToday = await getHostedCreditsUsedToday(c.env.DB, today);
 
+    const serverCountRow = await c.env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM mcp_servers WHERE status != 'deleted'"
+    ).first<{ total: number }>();
+
     const byTrigger = await c.env.DB.prepare(
       `SELECT trigger_source, COUNT(*) AS calls, COALESCE(SUM(credits_used), 0) AS total_credits
        FROM credit_ledger
@@ -340,6 +344,7 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
     return c.json({
       ok: true,
       dayUtc: today,
+      serverCount: Number(serverCountRow?.total ?? 0),
       hostedBudget: {
         configured: Boolean(c.env.FIRECRAWL_API_KEY?.trim()),
         usedToday: hostedUsedToday,

@@ -93,7 +93,8 @@ describe("All 5 Presets, MCP 2025-03-26 Transport & Zero Test-Example Overfittin
 
     // 1. Fresh D1 reports 0 live hosted credits used today (preset_seed excluded)
     const tel = await app.request("/api/telemetry", {}, env);
-    const telJson = (await tel.json()) as { hostedBudget: { usedToday: number } };
+    const telJson = (await tel.json()) as { serverCount: number; hostedBudget: { usedToday: number } };
+    expect(telJson.serverCount).toBe(5);
     expect(telJson.hostedBudget.usedToday).toBe(0);
 
     // 2. GET /mcp/:slug with Accept: text/event-stream returns 405 Allow: POST
