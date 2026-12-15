@@ -5,6 +5,8 @@
 URL2MCP lets you deploy your own free Cloudflare Worker + D1 compiler backed by Firecrawl v2 and Alexandria.
 Paste any public documentation site, directory, or registry URL, and URL2MCP maps public routes, binds native Firecrawl Alexandria domain tools when available, runs live verification checks, and exposes a ready-to-connect Streamable HTTP MCP endpoint for Claude Code, Antigravity, and Cursor.
 
+**Live playground:** [https://url2mcp.devinpei.com](https://url2mcp.devinpei.com)
+
 ---
 
 ## How it works
@@ -20,7 +22,7 @@ flowchart LR
 ```
 
 1. **Compiler (`src/compiler.ts`, `src/firecrawl.ts`):** takes any public `https://` URL, maps public routes via Firecrawl `/v2/map`, checks for native Alexandria domain tools via `/v2/scrape`, skips login/checkout/private routes, and verifies live extraction before publishing.
-2. **Worker (`src/index.ts`, `src/mcp.ts`, `public/`):** a single Cloudflare Worker with a D1 database (`migrations/0001_init.sql`) that hosts your `/mcp/:slug` Streamable HTTP servers, a browser playground, credit-by-trigger telemetry (`/api/telemetry`), and a bounded drift-heal cron queue.
+2. **Worker (`src/index.ts`, `src/mcp.ts`, `public/`):** a single Cloudflare Worker with a D1 database (`migrations/0001_init.sql`, `migrations/0002_visitor_trial_cap.sql`) that hosts your `/mcp/:slug` Streamable HTTP servers, a browser playground, credit-by-trigger telemetry (`/api/telemetry`), and a bounded drift-heal cron queue.
 3. **CLI & Skill (`bin/url2mcp.mjs`, `skills/url2mcp/SKILL.md`):** a token-efficient TOON command-line tool and portable Agent Skill so coding agents can inspect, compile, and call your verified MCP tools directly.
 
 ---
@@ -126,8 +128,10 @@ Save [`skills/url2mcp/SKILL.md`](./skills/url2mcp/SKILL.md) into your team's Fir
 ## Important Caveats & Guardrails
 
 - **Read-only public routes only:** URL2MCP enforces strict `https://` public-domain SSRF checks, skips login/auth/checkout routes, and halts cleanly (`gated_boundary`) on HTTP 401/403/429 or CAPTCHA challenges.
-- **No stored user API keys:** Caller-supplied `X-Firecrawl-Api-Key` headers stay in memory for the single request and are never written to D1 or logs.
-- **Bounded hosted credit controls:** Credit usage is logged by trigger source in D1 (`GET /api/telemetry`).
+- **No stored user API keys or raw IPs:** Caller-supplied `X-Firecrawl-Api-Key` values stay in browser tab memory (until cleared or closed) and in Worker request memory only while forwarding each call, and are never written to D1, `localStorage`, or logs.
+  Per-visitor free trial limits use a daily rotating one-way HMAC-SHA256 hash so zero raw IP addresses are stored.
+- **Bounded hosted credit controls:** Credit usage is logged by trigger source in D1 (`GET /api/telemetry`) and bounded by both `DAILY_HOSTED_CREDIT_CAP` (`100` credits/day default) and `PER_VISITOR_DAILY_CREDIT_CAP` (`10` credits/day default per visitor).
+  Arming recurring 12-hour monitors (`armMonitor`) and running interactive cloud browser verification (`verifyInteract`) always require the caller's own `X-Firecrawl-Api-Key`.
   When the daily hosted budget cap is reached, incoming `/api/heal/:slug` drift webhooks still archive raw events at `$0` and defer cleanly to `status = 'queued'` with a hard `MAX_HEAL_DEPTH = 2` cap.
 - **Testing locally:** Run `npm test` to execute all Vitest suites, `SKILL.md` drift checks, and TypeScript checks.
 

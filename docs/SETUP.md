@@ -9,7 +9,7 @@ There are three main parts, plus one optional part:
 1. Make your free Cloudflare Worker and D1 database.
 2. Turn any public HTTPS website into your own Remote MCP server.
 3. Connect that MCP server to Claude Code, Antigravity, or Cursor.
-4. Optional: save a Cloudflare Worker secret for keyless compiles and 12-hour drift healing.
+4. Optional: save a Cloudflare Worker secret for a capped free trial pool and 12-hour drift healing.
 
 Wherever you see `YOUR-SUBDOMAIN`, use your own Cloudflare `workers.dev` subdomain.
 
@@ -171,10 +171,12 @@ Add this entry to `.cursor/mcp.json`:
 ## Part 4 (Optional): Save a Worker secret & enable 12-hour drift healing
 
 By default, callers pass their own Firecrawl key per compile (`X-Firecrawl-Api-Key`), so your Worker spends 0 hosted credits.
-If you want your private Worker to compile URLs or run automated 12-hour DOM-drift healing without passing a key on each request, add encrypted Cloudflare Worker secrets directly from your terminal:
+If you want your Worker to offer a capped free trial pool for compiles and live fetches, or run automated 12-hour DOM-drift healing, add encrypted Cloudflare Worker secrets directly from your terminal.
+Hosted credit spend is bounded by both `DAILY_HOSTED_CREDIT_CAP` (`100` credits/day by default) and `PER_VISITOR_DAILY_CREDIT_CAP` (`10` credits/day per visitor via a daily rotating one-way HMAC hash with zero raw IP storage).
+Arming new 12-hour monitors (`armMonitor`) and running interactive cloud browser verification (`verifyInteract`) still require a caller-supplied `X-Firecrawl-Api-Key`.
 
 ```bash
-# Optional: enables hosted compiles and scheduled drift-heal refreshes under DAILY_HOSTED_CREDIT_CAP
+# Optional: enables capped free-trial compiles/live fetches and scheduled drift-heal refreshes under DAILY_HOSTED_CREDIT_CAP and PER_VISITOR_DAILY_CREDIT_CAP
 npx wrangler secret put FIRECRAWL_API_KEY
 
 # Optional: signs and verifies incoming /api/heal/:slug Firecrawl monitor webhooks
