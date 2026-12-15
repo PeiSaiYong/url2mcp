@@ -43,6 +43,7 @@
           <a href="#compiler" aria-current="location">Compiler</a>
           <a href="#playground">Playground</a>
           <a href="#export-deck">Connect</a>
+          <a href="#privacy-deck">Privacy</a>
           <a href="#telemetry-deck">Usage</a>
           <a href="#self-host">Self-host</a>
         </nav>
@@ -103,10 +104,10 @@
                   <label><input type="checkbox" id="opt-monitor" />Monitor every 12h</label>
                   <button class="info" aria-label="About drift monitoring" aria-describedby="monitor-help" aria-controls="monitor-help" aria-expanded="false" type="button"><svg aria-hidden="true"><use href="/icons.svg#info"/></svg></button>
                 </div>
-                <span class="option-help" id="verify-help" hidden>Firecrawl verifies new builds in a browser for extra credits. Reopening a saved build skips this check.</span>
-                <span class="option-help" id="monitor-help" hidden>Firecrawl checks for changes every 12 hours using the Firecrawl account that compiles the site. Manage the monitor in that Firecrawl account.</span>
+                <span class="option-help" id="verify-help" hidden>Firecrawl verifies new builds in an interactive cloud browser session and requires your own Firecrawl key. Reopening a saved build skips this check.</span>
+                <span class="option-help" id="monitor-help" hidden>12-hour change monitoring creates a recurring job in Firecrawl and requires your own Firecrawl key.</span>
               </div>
-              <p id="public-notice" class="helper"><svg aria-hidden="true"><use href="/icons.svg#globe"/></svg>New servers and their source URLs are public.</p>
+              <p id="public-notice" class="helper"><svg aria-hidden="true"><use href="/icons.svg#shield"/></svg>Your Firecrawl API key, logins, raw IPs, and chat history are never stored. Compiled public URLs and schemas appear in the directory - only submit public URLs without secrets.</p>
               <div id="compile-alert" class="notice" role="status" hidden></div>
             </form>
           </div>
@@ -225,6 +226,27 @@
               </button>
             </div>
             <pre class="code" id="export-code" tabindex="0" aria-label="Configuration snippet"></pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="privacy-deck" class="container deck" aria-labelledby="privacy-title">
+        <div class="section-heading">
+          <h2 id="privacy-title">Privacy &amp; MCP safety</h2>
+          <span class="subtitle">What URL2MCP can and cannot touch</span>
+        </div>
+        <div class="panel stats trust-cards">
+          <div>
+            <h3><svg aria-hidden="true"><use href="/icons.svg#cloud"/></svg>Zero code on your machine</h3>
+            <p>Connects over Remote Streamable HTTP, not local <code>npx</code> or <code>stdio</code> scripts. It cannot read your local files, terminal, environment variables, or full chat history - your MCP client sends only the tool name and arguments for each call you invoke.</p>
+          </div>
+          <div>
+            <h3><svg aria-hidden="true"><use href="/icons.svg#shield"/></svg>No Firecrawl keys, logins, or IPs stored</h3>
+            <p>Personal Firecrawl keys stay in your browser tab memory (until you clear the key or close the tab) and in Worker request memory only while forwarding each call - never written to D1, localStorage, or logs. No user accounts, cookies, or raw IP addresses are stored (free trial limits use a daily rotating one-way HMAC hash).</p>
+          </div>
+          <div>
+            <h3><svg aria-hidden="true"><use href="/icons.svg#verified"/></svg>Read-only public web only</h3>
+            <p>Every tool is read-only (<code>readOnlyHint: true</code>) and locked to public <code>https://</code> pages on its domain. Private IPs, <code>localhost</code>, login routes, CAPTCHAs, and secret query parameters are blocked. D1 stores compiled schemas, cached public page outputs and tool query arguments, credit and drift logs, and daily rotating HMAC trial counters - keep tool inputs non-sensitive. The full codebase is MIT open source to audit or self-host.</p>
           </div>
         </div>
       </section>

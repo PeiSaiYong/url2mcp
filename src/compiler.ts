@@ -1,6 +1,7 @@
 import { FirecrawlApiError, FirecrawlClient, type FetchLike } from "./firecrawl";
 import { buildGeneratedSkillMarkdown, PRESET_MAP } from "./presets";
 import {
+  computeAnonymousVisitorHash,
   detectGatedBoundary,
   extractCallerFirecrawlKey,
   isAuthOrRestrictedRoute,
@@ -29,8 +30,13 @@ export function utcDayString(now: Date = new Date()): string {
 }
 
 export function getHostedCreditCap(env: WorkerEnv): number {
-  const parsed = Number(env.DAILY_HOSTED_CREDIT_CAP ?? "500");
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 500;
+  const parsed = Number(env.DAILY_HOSTED_CREDIT_CAP ?? "100");
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 100;
+}
+
+export function getPerVisitorCreditCap(env: WorkerEnv): number {
+  const parsed = Number(env.PER_VISITOR_DAILY_CREDIT_CAP ?? "10");
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 10;
 }
 
 export async function getHostedCreditsUsedToday(
@@ -48,6 +54,22 @@ export async function getHostedCreditsUsedToday(
   return Number(row?.total ?? 0);
 }
 
+export async function getVisitorCreditsUsedToday(
+  db: D1Database,
+  visitorHash: string,
+  dayUtc: string = utcDayString()
+): Promise<number> {
+  const row = await db
+    .prepare(
+      `SELECT COALESCE(SUM(credits_used), 0) AS total
+       FROM visitor_trial_usage
+       WHERE day_utc = ? AND visitor_hash = ?`
+    )
+    .bind(dayUtc, visitorHash)
+    .first<{ total: number }>();
+  return Number(row?.total ?? 0);
+}
+
 export async function reserveHostedCredits(
   db: D1Database,
   params: {
@@ -57,12 +79,73 @@ export async function reserveHostedCredits(
     triggerSource: "compile" | "tool_call" | "drift_heal";
     slug: string;
     endpoint: string;
+    visitorHash?: string | null;
+    visitorCap?: number;
   }
-): Promise<{ reserved: boolean; reservationId: string | null }> {
+): Promise<{ reserved: boolean; reservationId: string | null; reason?: "visitor_cap" | "daily_cap" }> {
   const needed = Math.max(1, Math.round(params.estimatedCredits));
   const dayUtc = params.dayUtc ?? utcDayString();
   const reservationId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
+
+  const enforceVisitorCap = Boolean(params.visitorHash) && typeof params.visitorCap === "number";
+  if (enforceVisitorCap && params.visitorHash && typeof params.visitorCap === "number") {
+    const results = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO credit_ledger (
+            id, day_utc, trigger_source, slug, endpoint, credits_used, used_byok, created_at
+          )
+          SELECT ?, ?, ?, ?, ?, ?, 0, ?
+          WHERE (
+            SELECT COALESCE(SUM(credits_used), 0)
+            FROM credit_ledger
+            WHERE day_utc = ? AND used_byok = 0 AND trigger_source != 'preset_seed'
+          ) + ? <= ?
+          AND (
+            SELECT COALESCE(SUM(credits_used), 0)
+            FROM visitor_trial_usage
+            WHERE day_utc = ? AND visitor_hash = ?
+          ) + ? <= ?`
+        )
+        .bind(
+          reservationId,
+          dayUtc,
+          params.triggerSource,
+          params.slug,
+          params.endpoint,
+          needed,
+          nowIso,
+          dayUtc,
+          needed,
+          params.dailyCap,
+          dayUtc,
+          params.visitorHash,
+          needed,
+          params.visitorCap
+        ),
+      db
+        .prepare(
+          `INSERT INTO visitor_trial_usage (
+            reservation_id, day_utc, visitor_hash, credits_used, created_at
+          )
+          SELECT ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM credit_ledger WHERE id = ?)`
+        )
+        .bind(reservationId, dayUtc, params.visitorHash, needed, nowIso, reservationId),
+    ]);
+
+    if ((results[0]?.meta?.changes ?? 0) === 1) {
+      return { reserved: true, reservationId };
+    }
+
+    const visitorUsed = await getVisitorCreditsUsedToday(db, params.visitorHash, dayUtc);
+    return {
+      reserved: false,
+      reservationId: null,
+      reason: visitorUsed + needed > params.visitorCap ? "visitor_cap" : "daily_cap",
+    };
+  }
 
   const res = await db
     .prepare(
@@ -93,7 +176,7 @@ export async function reserveHostedCredits(
   if ((res.meta?.changes ?? 0) === 1) {
     return { reserved: true, reservationId };
   }
-  return { reserved: false, reservationId: null };
+  return { reserved: false, reservationId: null, reason: "daily_cap" };
 }
 
 export async function reconcileCreditReservation(
@@ -105,20 +188,24 @@ export async function reconcileCreditReservation(
   if (!reservationId) return;
   const normalized = Math.max(0, Math.round(actualCredits));
   if (normalized === 0) {
-    await db.prepare("DELETE FROM credit_ledger WHERE id = ?").bind(reservationId).run();
+    await db.batch([
+      db.prepare("DELETE FROM credit_ledger WHERE id = ?").bind(reservationId),
+      db.prepare("DELETE FROM visitor_trial_usage WHERE reservation_id = ?").bind(reservationId),
+    ]);
     return;
   }
-  if (endpoint) {
-    await db
-      .prepare("UPDATE credit_ledger SET credits_used = ?, endpoint = ? WHERE id = ?")
-      .bind(normalized, endpoint, reservationId)
-      .run();
-  } else {
-    await db
-      .prepare("UPDATE credit_ledger SET credits_used = ? WHERE id = ?")
-      .bind(normalized, reservationId)
-      .run();
-  }
+  await db.batch([
+    endpoint
+      ? db
+          .prepare("UPDATE credit_ledger SET credits_used = ?, endpoint = ? WHERE id = ?")
+          .bind(normalized, endpoint, reservationId)
+      : db
+          .prepare("UPDATE credit_ledger SET credits_used = ? WHERE id = ?")
+          .bind(normalized, reservationId),
+    db
+      .prepare("UPDATE visitor_trial_usage SET credits_used = ? WHERE reservation_id = ?")
+      .bind(normalized, reservationId),
+  ]);
 }
 
 export async function recordCreditUsage(
@@ -154,12 +241,17 @@ export async function recordCreditUsage(
 }
 
 export interface ResolvedFirecrawlAuth {
+  dayUtc: string;
   apiKey: string | null;
   usedByok: boolean;
   invalidCallerKey: boolean;
   budgetPaused: boolean;
+  visitorLimitReached: boolean;
   hostedUsedToday: number;
   hostedCap: number;
+  visitorHash: string | null;
+  visitorUsedToday: number;
+  visitorCap: number;
 }
 
 export async function resolveFirecrawlAuth(
@@ -168,62 +260,108 @@ export async function resolveFirecrawlAuth(
   db: D1Database,
   estimatedHostedCredits = 1
 ): Promise<ResolvedFirecrawlAuth> {
+  const dayUtc = utcDayString();
   const hostedCap = getHostedCreditCap(env);
-  const hostedUsedToday = await getHostedCreditsUsedToday(db);
+  const visitorCap = getPerVisitorCreditCap(env);
+  const hostedUsedToday = await getHostedCreditsUsedToday(db, dayUtc);
+  const visitorHash = await computeAnonymousVisitorHash(headers, env, dayUtc);
+  const visitorUsedToday = await getVisitorCreditsUsedToday(db, visitorHash, dayUtc);
+  const needed = Math.max(1, estimatedHostedCredits);
 
   const caller = extractCallerFirecrawlKey(headers);
   if (caller.provided) {
     // Never silently fall back to hosted billing when a caller explicitly sent a malformed key!
     if (!caller.valid || !caller.key) {
       return {
+        dayUtc,
         apiKey: null,
         usedByok: true,
         invalidCallerKey: true,
         budgetPaused: false,
+        visitorLimitReached: false,
         hostedUsedToday,
         hostedCap,
+        visitorHash,
+        visitorUsedToday,
+        visitorCap,
       };
     }
     return {
+      dayUtc,
       apiKey: caller.key,
       usedByok: true,
       invalidCallerKey: false,
       budgetPaused: false,
+      visitorLimitReached: false,
       hostedUsedToday,
       hostedCap,
+      visitorHash,
+      visitorUsedToday,
+      visitorCap,
     };
   }
 
   const hostedKey = env.FIRECRAWL_API_KEY?.trim() ?? "";
   if (!hostedKey) {
     return {
+      dayUtc,
       apiKey: null,
       usedByok: false,
       invalidCallerKey: false,
       budgetPaused: false,
+      visitorLimitReached: false,
       hostedUsedToday,
       hostedCap,
+      visitorHash,
+      visitorUsedToday,
+      visitorCap,
     };
   }
 
-  if (hostedUsedToday + Math.max(1, estimatedHostedCredits) > hostedCap) {
+  if (hostedUsedToday + needed > hostedCap) {
     return {
+      dayUtc,
       apiKey: null,
       usedByok: false,
       invalidCallerKey: false,
       budgetPaused: true,
+      visitorLimitReached: false,
       hostedUsedToday,
       hostedCap,
+      visitorHash,
+      visitorUsedToday,
+      visitorCap,
+    };
+  }
+
+  if (visitorUsedToday + needed > visitorCap) {
+    return {
+      dayUtc,
+      apiKey: null,
+      usedByok: false,
+      invalidCallerKey: false,
+      budgetPaused: false,
+      visitorLimitReached: true,
+      hostedUsedToday,
+      hostedCap,
+      visitorHash,
+      visitorUsedToday,
+      visitorCap,
     };
   }
 
   return {
+    dayUtc,
     apiKey: hostedKey,
     usedByok: false,
     invalidCallerKey: false,
     budgetPaused: false,
+    visitorLimitReached: false,
     hostedUsedToday,
     hostedCap,
+    visitorHash,
+    visitorUsedToday,
+    visitorCap,
   };
 }
 
@@ -399,7 +537,33 @@ export async function compilePublicWebsite(params: {
       error: "Explicitly supplied Firecrawl API key is too short or malformed (minimum 8 characters); refusing to fall back to hosted billing.",
     };
   }
+  if (params.armMonitor && !existingRow?.monitor_id && !auth.usedByok) {
+    return {
+      ok: false,
+      status: 402,
+      code: "byok_required_for_monitor",
+      error:
+        "12-hour drift monitoring creates a recurring job in Firecrawl and requires your own Firecrawl API key (X-Firecrawl-Api-Key). Uncheck Monitor every 12h to compile with free trial credits.",
+    };
+  }
+  if (params.verifyInteract && !auth.usedByok) {
+    return {
+      ok: false,
+      status: 402,
+      code: "byok_required_for_interact",
+      error:
+        "Interactive cloud browser verification runs a live browser session in Firecrawl and requires your own Firecrawl API key (X-Firecrawl-Api-Key). Uncheck Verify in browser to compile with free trial credits.",
+    };
+  }
   if (!auth.apiKey) {
+    if (auth.visitorLimitReached) {
+      return {
+        ok: false,
+        status: 429,
+        code: "visitor_trial_exhausted",
+        error: `Free daily trial limit reached (${auth.visitorUsedToday}/${auth.visitorCap} credits used today). Add your own Firecrawl API key (kept in tab memory only) to continue.`,
+      };
+    }
     if (auth.budgetPaused) {
       return {
         ok: false,
@@ -424,13 +588,24 @@ export async function compilePublicWebsite(params: {
   let reservationId: string | null = null;
   if (!auth.usedByok) {
     const reservation = await reserveHostedCredits(params.db, {
+      dayUtc: auth.dayUtc,
       dailyCap: auth.hostedCap,
       estimatedCredits,
       triggerSource: "compile",
       slug,
       endpoint: endpointTag,
+      visitorHash: auth.visitorHash,
+      visitorCap: auth.visitorCap,
     });
     if (!reservation.reserved) {
+      if (reservation.reason === "visitor_cap") {
+        return {
+          ok: false,
+          status: 429,
+          code: "visitor_trial_exhausted",
+          error: `Free daily trial limit (${auth.visitorCap} credits/day per visitor) reached. Supply your own X-Firecrawl-Api-Key header to keep compiling.`,
+        };
+      }
       return {
         ok: false,
         status: 429,
@@ -795,6 +970,9 @@ async function executeQueuedDriftEvent(params: {
   env: WorkerEnv;
   eventId: string;
   serverRow: ServerRow;
+  dayUtc?: string;
+  visitorHash?: string | null;
+  visitorCap?: number;
   fetchFn?: FetchLike;
 }): Promise<{
   outcome: "healed" | "deferred" | "cas_conflict" | "failed" | "already_claimed";
@@ -840,18 +1018,23 @@ async function executeQueuedDriftEvent(params: {
   }
 
   const reservation = await reserveHostedCredits(params.db, {
+    dayUtc: params.dayUtc,
     dailyCap: hostedCap,
     estimatedCredits: 1,
     triggerSource: "drift_heal",
     slug: params.serverRow.slug,
     endpoint: "/v2/scrape",
+    visitorHash: params.visitorHash,
+    visitorCap: params.visitorCap,
   });
 
   if (!reservation.reserved) {
-    const usedToday = await getHostedCreditsUsedToday(params.db);
+    const usedToday = await getHostedCreditsUsedToday(params.db, params.dayUtc);
+    const deferReason =
+      reservation.reason === "visitor_cap" ? "visitor_trial_exhausted" : "daily_hosted_budget_paused";
     await params.db
-      .prepare("UPDATE drift_events SET status = 'queued', defer_reason = 'daily_hosted_budget_paused' WHERE id = ?")
-      .bind(params.eventId)
+      .prepare("UPDATE drift_events SET status = 'queued', defer_reason = ? WHERE id = ?")
+      .bind(deferReason, params.eventId)
       .run();
     return {
       outcome: "deferred",
@@ -862,7 +1045,7 @@ async function executeQueuedDriftEvent(params: {
         eventId: params.eventId,
         slug: params.serverRow.slug,
         attempts: 0,
-        deferReason: "daily_hosted_budget_paused",
+        deferReason,
         hostedBudget: { usedToday, dailyCap: hostedCap },
       },
     };
@@ -1015,8 +1198,10 @@ export async function handleDriftWebhook(params: {
   payload: DriftWebhookPayload;
   firecrawlSignature: string | null;
   directToken: string | null;
+  headers?: Headers;
   fetchFn?: FetchLike;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
+  let authenticatedWebhook = false;
   if (params.env.WEBHOOK_HMAC_SECRET) {
     const valid = await verifyWebhookAuth({
       secret: params.env.WEBHOOK_HMAC_SECRET,
@@ -1027,6 +1212,7 @@ export async function handleDriftWebhook(params: {
     if (!valid) {
       return { status: 401, body: { ok: false, error: "Invalid webhook signature or token." } };
     }
+    authenticatedWebhook = true;
   }
 
   const serverRow = await params.db
@@ -1151,11 +1337,23 @@ export async function handleDriftWebhook(params: {
     }
   }
 
+  let visitorDayUtc: string | undefined;
+  let visitorHash: string | null | undefined;
+  let visitorCap: number | undefined;
+  if (!authenticatedWebhook && params.headers) {
+    visitorDayUtc = utcDayString();
+    visitorHash = await computeAnonymousVisitorHash(params.headers, params.env, visitorDayUtc);
+    visitorCap = getPerVisitorCreditCap(params.env);
+  }
+
   const result = await executeQueuedDriftEvent({
     db: params.db,
     env: params.env,
     eventId,
     serverRow,
+    dayUtc: visitorDayUtc,
+    visitorHash,
+    visitorCap,
     fetchFn: params.fetchFn,
   });
 
@@ -1167,6 +1365,8 @@ export async function drainQueuedDriftEvents(params: {
   env: WorkerEnv;
   limit?: number;
   force?: boolean;
+  headers?: Headers;
+  authenticatedWebhook?: boolean;
   fetchFn?: FetchLike;
 }): Promise<{
   ok: boolean;
@@ -1178,6 +1378,14 @@ export async function drainQueuedDriftEvents(params: {
 }> {
   const maxBatch = Math.max(1, Math.min(20, Math.round(params.limit ?? 5)));
   const cooldownCutoffIso = new Date(Date.now() - HEAL_COOLDOWN_MS).toISOString();
+  let visitorDayUtc: string | undefined;
+  let visitorHash: string | null | undefined;
+  let visitorCap: number | undefined;
+  if (!params.authenticatedWebhook && params.headers) {
+    visitorDayUtc = utcDayString();
+    visitorHash = await computeAnonymousVisitorHash(params.headers, params.env, visitorDayUtc);
+    visitorCap = getPerVisitorCreditCap(params.env);
+  }
 
   // Filter ineligible cooled-down slugs in SQL BEFORE LIMIT so older cooled-down events never starve other servers!
   const stmt = params.force
@@ -1227,6 +1435,9 @@ export async function drainQueuedDriftEvents(params: {
       env: params.env,
       eventId: ev.id,
       serverRow,
+      dayUtc: visitorDayUtc,
+      visitorHash,
+      visitorCap,
       fetchFn: params.fetchFn,
     });
 
@@ -1243,6 +1454,7 @@ export async function drainQueuedDriftEvents(params: {
     if (
       res.outcome === "deferred" &&
       (res.body.deferReason === "daily_hosted_budget_paused" ||
+        res.body.deferReason === "visitor_trial_exhausted" ||
         res.body.deferReason === "hosted_key_unconfigured")
     ) {
       break;

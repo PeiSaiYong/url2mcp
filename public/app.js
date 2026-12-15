@@ -5,6 +5,11 @@ const state = {
   exportTab: "claude",
   key: "",
   hostedConfigured: null,
+  trialRemaining: 0,
+  dailyRemaining: 0,
+  dailyCap: 100,
+  visitorCap: 10,
+  presetCount: 5,
   requestId: 0,
 };
 
@@ -189,23 +194,56 @@ for (const dialog of document.querySelectorAll("dialog")) {
 
 const keyInput = $("byok-key-input");
 let pendingAction = "";
-function openKey(action = "") {
+function openKey(action = "", reasonText = "") {
   pendingAction = action;
   keyInput.value = "";
   keyInput.setCustomValidity("");
   keyInput.placeholder = state.key ? "Enter a replacement key" : "fc-…";
   $("clear-key-btn").hidden = !state.key;
-  $("pending-request").hidden = !action;
+  $("pending-request").hidden = !action && !reasonText;
   const name = $("server-slug").value.trim();
   const options = [];
   if ($("opt-interact").checked) options.push("Verify in a browser.");
   if ($("opt-monitor").checked) options.push("Monitor every 12 hours.");
-  $("pending-request").textContent = action === "compile"
-    ? [`Publish ${name ? "/mcp/" + name : "a server"} for ${$("target-url-input").value.trim()}.`, ...options].join(" ")
-    : action === "live" ? `Fetch live data with ${getTool().name}.` : "";
+  $("pending-request").textContent = reasonText
+    ? reasonText
+    : action === "compile"
+      ? [`Publish ${name ? "/mcp/" + name : "a server"} for ${$("target-url-input").value.trim()}.`, ...options].join(" ")
+      : action === "live" ? `Fetch live data with ${getTool().name}.` : "";
   $("save-key").textContent = action === "compile" ? "Use key & compile" :
     action === "live" ? "Use key & run" : state.key ? "Replace key" : "Use key";
   $("key-dialog").showModal();
+}
+function updateCompileCostLabel() {
+  if (state.key) {
+    $("compile-cost").textContent = "Using your Firecrawl key (tab memory only)";
+    return;
+  }
+  if (state.hostedConfigured === true) {
+    if (state.trialRemaining >= 2) {
+      $("compile-cost").textContent = `Free trial: ${credits(state.trialRemaining)} left today (no key needed)`;
+    } else if (state.trialRemaining === 1) {
+      $("compile-cost").textContent = "Free trial: 1 live credit left today (add key to compile a site)";
+    } else {
+      $("compile-cost").textContent = "Free trial used today - add your Firecrawl key";
+    }
+    return;
+  }
+  $("compile-cost").textContent = "New sites need a Firecrawl key";
+}
+function formatServerBreakdown() {
+  const total = state.total ?? state.servers.length;
+  const presetsCount = state.servers.length
+    ? state.servers.filter((s) => s.isPreset).length
+    : state.presetCount;
+  const customCount = Math.max(0, total - presetsCount);
+  const countText = customCount > 0
+    ? `${presetsCount} built-in presets + ${customCount} compiled server${customCount === 1 ? "" : "s"}.`
+    : `${presetsCount} built-in starter presets.`;
+  if (state.hostedConfigured === true) {
+    return `${countText} Free pool: ${state.dailyRemaining}/${state.dailyCap} credits left today (up to ${state.visitorCap}/day per visitor).`;
+  }
+  return `${countText} New sites and live requests use your own key.`;
 }
 function showKey(visible) {
   keyInput.type = visible ? "text" : "password";
@@ -217,7 +255,7 @@ function useKey(key) {
   $("toggle-key-btn").classList.toggle("has-key", Boolean(key));
   $("toggle-key-btn").title = key ? "Edit or clear your Firecrawl key" : "Add your Firecrawl key";
   $("toggle-key-btn").setAttribute("aria-label", key ? "Edit or clear Firecrawl key" : "Add Firecrawl key");
-  $("compile-cost").textContent = key ? "Uses your Firecrawl credits" : "New sites need a Firecrawl key";
+  updateCompileCostLabel();
   keyInput.value = "";
   pendingAction = "";
   $("key-dialog").close();
@@ -252,6 +290,9 @@ $("clear-key-btn").addEventListener("click", () => useKey(""));
 // Presets are separate from user-compiled servers, which may require credits.
 function renderServers() {
   $("stat-budget").textContent = String(state.total ?? state.servers.length);
+  if (state.hostedConfigured !== null) {
+    $("stat-budget-note").textContent = formatServerBreakdown();
+  }
   const builtIn = state.servers.filter((server) => server.isPreset);
   const custom = state.servers.filter((server) => !server.isPreset);
   const available = builtIn.filter((server) => server.status === "verified");
@@ -413,7 +454,7 @@ async function loadServers() {
     if (slug && state.server.slug !== slug) {
       showNotice("server-alert", "This server isn’t available. Showing a starter preset instead.");
     }
-    if (["#export-deck", "#telemetry-deck", "#self-host"].includes(location.hash) && window.scrollY > 0) {
+    if (["#export-deck", "#privacy-deck", "#telemetry-deck", "#self-host"].includes(location.hash) && window.scrollY > 0) {
       $(location.hash.slice(1)).scrollIntoView({ behavior: "instant" });
     }
   } catch {
@@ -568,8 +609,10 @@ async function runTool(args, includeKey) {
       status.textContent = "Error";
       status.className = "error";
       const message = json.error?.message || output.error || "Tool call failed.";
-      if (/no verified snapshot|no matching record/i.test(message)) {
-        showNotice("tool-alert", "No saved result for these inputs. To use your Firecrawl credits, select Live fetch and run the tool again.");
+      if (/free.*trial|daily hosted|daily free credit/i.test(message)) {
+        showNotice("tool-alert", message, { action: () => openKey("live", message), label: "Add Firecrawl key" });
+      } else if (/no verified snapshot|no matching record/i.test(message)) {
+        showNotice("tool-alert", "No saved result for these inputs. Select Live fetch and run the tool again.");
       } else if (/api key|rejected this|key and/i.test(message)) {
         showNotice("tool-alert", "Check your Firecrawl key before making another live request.", keyAction);
       } else {
@@ -610,7 +653,14 @@ $("tool-call-form").addEventListener("submit", (event) => {
     if (value) args[control.dataset.argKey] = control.type === "number" ? Number(value) : value;
   }
   if ($("opt-fresh").checked) args.fresh = true;
-  if (args.fresh && !state.key) return openKey("live");
+  const neededLiveCredits =
+    state.server?.slug === "ycombinator" &&
+    getTool()?.name === "search_yc_companies" &&
+    Boolean(args.batch)
+      ? 3
+      : 1;
+  const hasFreeLiveTrial = state.hostedConfigured === true && state.trialRemaining >= neededLiveCredits;
+  if (args.fresh && !state.key && !hasFreeLiveTrial) return openKey("live");
   // Send a saved personal key on live fetches, uncached custom-server calls, or whenever hosted budget may be active so the caller's key is billed instead of hosted credits.
   const includeKey = Boolean(args.fresh || (state.key && (!state.server.isPreset || state.hostedConfigured !== false)));
   void runTool(args, includeKey);
@@ -659,6 +709,22 @@ $("compile-form").addEventListener("submit", async (event) => {
   const monitor = $("opt-monitor").checked;
   const verify = $("opt-interact").checked;
   const canReuse = existing && (!name || existing.slug === name) && (!monitor || existing.monitorId);
+  const neededCredits = 2 + (verify ? 2 : 0);
+  if (monitor && !existing?.monitorId && !state.key) {
+    openKey("compile", "12-hour drift monitoring creates a recurring job in Firecrawl and requires your own Firecrawl key. Uncheck Monitor every 12h to use free trial credits.");
+    return;
+  }
+  if (verify && !canReuse && !state.key) {
+    openKey("compile", "Interactive browser verification runs a cloud browser session and requires your own Firecrawl key. Uncheck Verify in browser to use free trial credits.");
+    return;
+  }
+  if (!canReuse && !state.key && state.hostedConfigured === true && state.trialRemaining < neededCredits) {
+    openKey(
+      "compile",
+      `Compiling this site needs ${credits(neededCredits)} (${credits(state.trialRemaining)} left in today's free trial). Add your own Firecrawl key to continue.`
+    );
+    return;
+  }
   setBusy($("compile-submit-btn"), true, "Compiling…");
   input.readOnly = true;
   $("server-slug").readOnly = true;
@@ -674,6 +740,16 @@ $("compile-form").addEventListener("submit", async (event) => {
     if (!res.ok || !data.ok) {
       if (data.code === "firecrawl_key_required") {
         openKey("compile");
+        return;
+      }
+      if (
+        data.code === "byok_required_for_monitor" ||
+        data.code === "byok_required_for_interact" ||
+        data.code === "visitor_trial_exhausted" ||
+        data.code === "hosted_budget_paused"
+      ) {
+        void loadTelemetry();
+        openKey("compile", data.error);
         return;
       }
       if (data.code === "slug_conflict" || data.code === "reserved_slug") {
@@ -803,14 +879,24 @@ async function loadTelemetry() {
     const data = await response.json();
     if (request !== usageRequest) return;
     if (!response.ok || !data.ok) throw new Error("Usage unavailable");
-    state.hostedConfigured = Boolean(data.hostedBudget?.configured);
+    const hb = data.hostedBudget || {};
+    state.hostedConfigured = Boolean(hb.configured);
+    state.dailyCap = Number(hb.dailyCap ?? 100);
+    state.dailyRemaining = Number(hb.remainingToday ?? 0);
+    state.visitorCap = Number(hb.visitorCap ?? 10);
+    const visitorRemaining = Number(hb.visitorRemainingToday ?? state.visitorCap);
+    state.trialRemaining = state.hostedConfigured && !hb.paused
+      ? Math.max(0, Math.min(state.dailyRemaining, visitorRemaining))
+      : 0;
+    if (Number.isInteger(data.presetCount)) {
+      state.presetCount = data.presetCount;
+    }
     if (Number.isInteger(data.serverCount)) {
       state.total = data.serverCount;
       $("stat-budget").textContent = String(state.total);
     }
-    $("stat-budget-note").textContent = state.hostedConfigured
-      ? `Hosted budget: ${data.hostedBudget.usedToday}/${data.hostedBudget.dailyCap} credits used today.`
-      : "Includes five free presets. New sites and live requests use your own key.";
+    updateCompileCostLabel();
+    $("stat-budget-note").textContent = formatServerBreakdown();
     const spend = data.spendByTrigger.filter(row => row.trigger_source !== "preset_seed").map((row) =>
       statRow(row.trigger_source.replaceAll("_", " "), `${credits(row.total_credits)} · ${row.calls}×`));
     $("stat-triggers").replaceChildren(...(spend.length ? spend : [element("p", "No credits used.", "helper")]));

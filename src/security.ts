@@ -142,6 +142,17 @@ export function validatePublicTargetUrl(rawUrl: string): UrlValidationResult {
     };
   }
 
+  const secretParamNameRe =
+    /(?:^|[_-])(api[_-]?key|apikey|access[_-]?key|token|secret|password|passwd|pwd|auth|bearer|jwt|session|sig|signature)$/i;
+  for (const [paramKey, paramVal] of parsed.searchParams.entries()) {
+    if (secretParamNameRe.test(paramKey.trim()) || /^fc-[a-z0-9_-]{8,}$/i.test(paramVal.trim())) {
+      return {
+        ok: false,
+        error: "URL query strings containing API keys, tokens, or secrets are blocked.",
+      };
+    }
+  }
+
   parsed.hash = "";
   const normalizedUrl =
     parsed.toString().replace(/\/$/, "") === parsed.origin ? parsed.origin : parsed.toString();
@@ -302,4 +313,24 @@ export function extractCallerFirecrawlKey(headers: Headers): CallerKeyExtraction
   }
 
   return { provided: false, valid: false, key: null };
+}
+
+export async function computeAnonymousVisitorHash(
+  headers: Headers,
+  env: { WEBHOOK_HMAC_SECRET?: string; FIRECRAWL_API_KEY?: string },
+  dayUtc: string
+): Promise<string> {
+  // Trust only Cloudflare's unforgeable CF-Connecting-IP header; never trust client-spoofable X-Forwarded-For.
+  const rawIp = headers.get("cf-connecting-ip")?.trim() || "unidentified-client";
+  const secretSeed = `${env.WEBHOOK_HMAC_SECRET || env.FIRECRAWL_API_KEY || "url2mcp-anon-trial"}:visitor:${dayUtc}`;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secretSeed),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(rawIp));
+  return bytesToHex(new Uint8Array(mac).slice(0, 16));
 }

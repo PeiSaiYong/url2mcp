@@ -544,6 +544,10 @@ input:not([type="checkbox"]):focus, select:focus { outline: 0; border-color: var
 .stats > div { padding: 23px; }
 .stats > div + div { border-left: 1px solid var(--border); }
 .stats h3 { font-size: 16px; margin-bottom: 16px; }
+.trust-cards h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.trust-cards h3 svg { width: 17px; height: 17px; color: var(--orange); flex-shrink: 0; }
+.trust-cards p { font-size: 14px; line-height: 1.6; color: var(--body); text-wrap: pretty; }
+.trust-cards code { font: 500 12.5px var(--mono); color: var(--text); }
 #stat-budget { font: 550 21px var(--mono); letter-spacing: -.03em; }
 #stat-budget span { font-size: 15px; color: var(--muted); font-weight: 430; }
 .stat-row { display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; color: var(--body); font-size: 14px; }

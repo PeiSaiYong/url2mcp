@@ -21,7 +21,8 @@ function makeEnv(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
     ASSETS: {
       fetch: async () => new Response("Not Found", { status: 404 }),
     } as unknown as Fetcher,
-    DAILY_HOSTED_CREDIT_CAP: "500",
+    DAILY_HOSTED_CREDIT_CAP: "100",
+    PER_VISITOR_DAILY_CREDIT_CAP: "10",
     PUBLIC_BASE_URL: "http://127.0.0.1:8788",
     ...overrides,
   };
@@ -60,10 +61,15 @@ describe("Security, SSRF & Compliance Guardrails", () => {
       "https://metadata.google.internal/computeMetadata/v1/",
       "https://user:pass@example.com",
       "https://example.com:8443/docs",
+      "https://docs.example.com/?api_key=secret123",
+      "https://docs.example.com/?access_token=tok_abc",
+      "https://docs.example.com/?q=fc-1234567890abcdef",
     ];
     for (const bad of blocked) {
       expect(validatePublicTargetUrl(bad).ok).toBe(false);
     }
+
+    expect(validatePublicTargetUrl("https://docs.example.com/?lang=en").ok).toBe(true);
 
     const valid = validatePublicTargetUrl("https://docs.astral.sh/uv/#section");
     expect(valid.ok).toBe(true);
@@ -738,6 +744,174 @@ describe("Live Firecrawl Tool Coverage, Freshness, Gated Boundaries & Compile Ac
     );
     expect(replayRes.status).toBe(200);
     expect(await replayRes.json()).toMatchObject({ status: "duplicate_ignored", checkId: "chk_zero_01" });
+  });
+
+  it("enforces per-visitor HMAC daily cap without storing raw IPs and requires BYOK for 12h monitors", async () => {
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (url.endsWith("/v2/map")) {
+        return new Response(JSON.stringify({ links: [{ url: String(body.url) }], creditsUsed: 1 }), { status: 200 });
+      }
+      if (url.endsWith("/v2/scrape")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              markdown: "# Clean Public Docs",
+              metadata: { statusCode: 200, title: "Clean Docs", scrapeId: "scr-trial-1", creditsUsed: 1 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const app = createApp({ fetchFn: mockFetch });
+    const env = makeEnv({
+      FIRECRAWL_API_KEY: "fc-hosted-pool-key",
+      DAILY_HOSTED_CREDIT_CAP: "100",
+      PER_VISITOR_DAILY_CREDIT_CAP: "3",
+    });
+
+    // 1. Recurring 12h monitor and interactive cloud browser verification both require BYOK even when hosted key is configured
+    const monBlocked = await app.request(
+      "/api/compile",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ url: "https://one.example.dev", slug: "site-one", armMonitor: true }),
+      },
+      env
+    );
+    expect(monBlocked.status).toBe(402);
+    expect(await monBlocked.json()).toMatchObject({ code: "byok_required_for_monitor" });
+
+    const interactBlocked = await app.request(
+      "/api/compile",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ url: "https://one.example.dev", slug: "site-one", verifyInteract: true }),
+      },
+      env
+    );
+    expect(interactBlocked.status).toBe(402);
+    expect(await interactBlocked.json()).toMatchObject({ code: "byok_required_for_interact" });
+
+    // 2. Visitor A compiles site-one (2 credits used out of 3-credit per-visitor trial cap)
+    const ok1 = await app.request(
+      "/api/compile",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ url: "https://one.example.dev", slug: "site-one" }),
+      },
+      env
+    );
+    expect(ok1.status).toBe(201);
+
+    // 3. Visitor A's second 2-credit compile is blocked with 429 visitor_trial_exhausted (2+2 > 3)
+    const blockedA = await app.request(
+      "/api/compile",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ url: "https://two.example.dev", slug: "site-two" }),
+      },
+      env
+    );
+    expect(blockedA.status).toBe(429);
+    expect(await blockedA.json()).toMatchObject({ code: "visitor_trial_exhausted" });
+
+    // 4. Visitor B (different CF-Connecting-IP) still has their own 3-credit trial under the 100/day site pool!
+    const okB = await app.request(
+      "/api/compile",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.20" },
+        body: JSON.stringify({ url: "https://two.example.dev", slug: "site-two" }),
+      },
+      env
+    );
+    expect(okB.status).toBe(201);
+
+    // 5. Verify zero raw IP addresses are stored anywhere in visitor_trial_usage
+    const rows = await env.DB.prepare("SELECT visitor_hash, credits_used FROM visitor_trial_usage").all<{
+      visitor_hash: string;
+      credits_used: number;
+    }>();
+    expect((rows.results ?? []).length).toBe(2);
+    for (const r of rows.results ?? []) {
+      expect(r.visitor_hash).toMatch(/^[0-9a-f]{32}$/);
+      expect(r.visitor_hash).not.toContain("203.0.113");
+    }
+
+    // 6. Telemetry reports presetCount=5, visitorCap=3, visitorRemainingToday=1 for Visitor A
+    const telA = await app.request("/api/telemetry", { headers: { "CF-Connecting-IP": "203.0.113.10" } }, env);
+    const telAJson = (await telA.json()) as {
+      serverCount: number;
+      presetCount: number;
+      hostedBudget: { usedToday: number; dailyCap: number; visitorCap: number; visitorUsedToday: number; visitorRemainingToday: number };
+    };
+    expect(telAJson.presetCount).toBe(5);
+    expect(telAJson.serverCount).toBe(7);
+    expect(telAJson.hostedBudget).toMatchObject({
+      usedToday: 4,
+      dailyCap: 100,
+      visitorCap: 3,
+      visitorUsedToday: 2,
+      visitorRemainingToday: 1,
+    });
+
+    // 7. Multi-credit search_yc_companies (with batch filter, up to 3 credits) is rejected upfront when Visitor A only has 1 credit left
+    const ycBatchBlocked = await rpcCall(
+      app,
+      env,
+      "ycombinator",
+      {
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: { name: "search_yc_companies", arguments: { query: "ai", batch: "S21", fresh: true } },
+      },
+      { "CF-Connecting-IP": "203.0.113.10" }
+    );
+    expect((ycBatchBlocked.json as { result: { isError: boolean } }).result.isError).toBe(true);
+    expect(JSON.stringify(ycBatchBlocked.json)).toContain("needs up to 3 credits");
+
+    // Verify Visitor A's usage never exceeded cap (still 2/3)
+    const telAAfter = await app.request("/api/telemetry", { headers: { "CF-Connecting-IP": "203.0.113.10" } }, env);
+    const telAAfterJson = (await telAAfter.json()) as { hostedBudget: { visitorUsedToday: number; usedToday: number } };
+    expect(telAAfterJson.hostedBudget).toMatchObject({ visitorUsedToday: 2, usedToday: 4 });
+
+    // 8. Unsigned manual drift check counts against Visitor A's per-visitor cap and defers cleanly once exhausted
+    const heal1 = await app.request(
+      "/api/heal/ycombinator",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ triggerSource: "ui_drift_test", force: true }),
+      },
+      env
+    );
+    expect(heal1.status).toBe(200);
+
+    const heal2 = await app.request(
+      "/api/heal/ollama",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ triggerSource: "ui_drift_test", force: true }),
+      },
+      env
+    );
+    expect(heal2.status).toBe(202);
+    expect(await heal2.json()).toMatchObject({ status: "deferred", deferReason: "visitor_trial_exhausted" });
+
+    const telAFinal = await app.request("/api/telemetry", { headers: { "CF-Connecting-IP": "203.0.113.10" } }, env);
+    const telAFinalJson = (await telAFinal.json()) as { hostedBudget: { visitorUsedToday: number; visitorRemainingToday: number; usedToday: number } };
+    expect(telAFinalJson.hostedBudget).toMatchObject({ visitorUsedToday: 3, visitorRemainingToday: 0, usedToday: 5 });
   });
 });
 

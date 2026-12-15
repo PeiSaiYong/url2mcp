@@ -1,6 +1,7 @@
 export interface WorkerEnv
-  extends Omit<Env, "DAILY_HOSTED_CREDIT_CAP" | "PUBLIC_BASE_URL"> {
+  extends Omit<Env, "DAILY_HOSTED_CREDIT_CAP" | "PER_VISITOR_DAILY_CREDIT_CAP" | "PUBLIC_BASE_URL"> {
   DAILY_HOSTED_CREDIT_CAP?: string;
+  PER_VISITOR_DAILY_CREDIT_CAP?: string;
   PUBLIC_BASE_URL?: string;
   FIRECRAWL_API_KEY?: string;
   WEBHOOK_HMAC_SECRET?: string;

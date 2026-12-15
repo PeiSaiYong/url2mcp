@@ -5,6 +5,8 @@ import {
   drainQueuedDriftEvents,
   getHostedCreditCap,
   getHostedCreditsUsedToday,
+  getPerVisitorCreditCap,
+  getVisitorCreditsUsedToday,
   handleDriftWebhook,
   utcDayString,
   type DriftWebhookPayload,
@@ -12,7 +14,7 @@ import {
 import type { FetchLike } from "./firecrawl";
 import { handleMcpJsonRpc, type WaitUntilCtx } from "./mcp";
 import { buildGeneratedSkillMarkdown, ensurePresetsSeeded } from "./presets";
-import { sanitizeSlug, verifyWebhookAuth } from "./security";
+import { computeAnonymousVisitorHash, sanitizeSlug, verifyWebhookAuth } from "./security";
 import { rowToCompiledServer, type CompiledServer, type DriftEventRow, type ServerRow, type WorkerEnv } from "./types";
 
 function resolveBaseUrl(reqUrl: string, env: WorkerEnv): string {
@@ -235,6 +237,7 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
 
   app.post("/api/heal/drain", async (c) => {
     const rawBody = await c.req.text();
+    let authenticatedWebhook = false;
     if (c.env.WEBHOOK_HMAC_SECRET) {
       const valid = await verifyWebhookAuth({
         secret: c.env.WEBHOOK_HMAC_SECRET,
@@ -245,6 +248,7 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
       if (!valid) {
         return c.json({ ok: false, error: "Invalid webhook signature or token." }, 401);
       }
+      authenticatedWebhook = true;
     }
 
     let body: { limit?: number; force?: boolean } = {};
@@ -261,6 +265,8 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
       env: c.env,
       limit: body.limit ?? 5,
       force: body.force === true,
+      headers: c.req.raw.headers,
+      authenticatedWebhook,
       fetchFn: options.fetchFn,
     });
     return c.json(drained, 200);
@@ -286,6 +292,7 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
       payload,
       firecrawlSignature: c.req.header("x-firecrawl-signature") ?? null,
       directToken: c.req.header("x-url2mcp-webhook-token") ?? null,
+      headers: c.req.raw.headers,
       fetchFn: options.fetchFn,
     });
 
@@ -295,10 +302,17 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
   app.get("/api/telemetry", async (c) => {
     const today = utcDayString();
     const hostedCap = getHostedCreditCap(c.env);
+    const visitorCap = getPerVisitorCreditCap(c.env);
     const hostedUsedToday = await getHostedCreditsUsedToday(c.env.DB, today);
+    const visitorHash = await computeAnonymousVisitorHash(c.req.raw.headers, c.env, today);
+    const visitorUsedToday = await getVisitorCreditsUsedToday(c.env.DB, visitorHash, today);
 
     const serverCountRow = await c.env.DB.prepare(
       "SELECT COUNT(*) AS total FROM mcp_servers WHERE status != 'deleted'"
+    ).first<{ total: number }>();
+
+    const presetCountRow = await c.env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM mcp_servers WHERE is_preset = 1 AND status != 'deleted'"
     ).first<{ total: number }>();
 
     const byTrigger = await c.env.DB.prepare(
@@ -345,12 +359,16 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
       ok: true,
       dayUtc: today,
       serverCount: Number(serverCountRow?.total ?? 0),
+      presetCount: Number(presetCountRow?.total ?? 0),
       hostedBudget: {
         configured: Boolean(c.env.FIRECRAWL_API_KEY?.trim()),
         usedToday: hostedUsedToday,
         dailyCap: hostedCap,
         remainingToday: Math.max(0, hostedCap - hostedUsedToday),
         paused: hostedUsedToday >= hostedCap,
+        visitorCap,
+        visitorUsedToday,
+        visitorRemainingToday: Math.max(0, visitorCap - visitorUsedToday),
       },
       spendByTrigger: byTrigger.results ?? [],
       driftQueue: {

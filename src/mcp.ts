@@ -854,7 +854,18 @@ export async function executeToolCall(params: {
   }
 
   const forceFresh = normalizedArgs.fresh === true;
-  const auth = await resolveFirecrawlAuth(params.env, params.headers, params.db, 1);
+  const estimatedToolCredits =
+    params.server.slug === "ycombinator" &&
+    params.toolName === "search_yc_companies" &&
+    Boolean(strArg(normalizedArgs, "batch"))
+      ? 3
+      : 1;
+  const auth = await resolveFirecrawlAuth(
+    params.env,
+    params.headers,
+    params.db,
+    estimatedToolCredits
+  );
 
   if (auth.invalidCallerKey) {
     throw new Error(
@@ -864,9 +875,11 @@ export async function executeToolCall(params: {
 
   if (forceFresh && !auth.apiKey) {
     throw new Error(
-      auth.budgetPaused
-        ? "fresh=true denied: daily hosted Firecrawl budget is paused. Supply X-Firecrawl-Api-Key header."
-        : "fresh=true requires a live Firecrawl API key (pass X-Firecrawl-Api-Key header or configure FIRECRAWL_API_KEY)."
+      auth.visitorLimitReached
+        ? `Free daily trial limit reached (${auth.visitorUsedToday}/${auth.visitorCap} credits today; this call needs up to ${estimatedToolCredits} credits). Supply X-Firecrawl-Api-Key header for additional live fetches.`
+        : auth.budgetPaused
+          ? `fresh=true denied: daily hosted Firecrawl budget (${auth.hostedUsedToday}/${auth.hostedCap} credits) cannot cover up to ${estimatedToolCredits} credits. Supply X-Firecrawl-Api-Key header.`
+          : "fresh=true requires a live Firecrawl API key (pass X-Firecrawl-Api-Key header or configure FIRECRAWL_API_KEY)."
     );
   }
 
@@ -888,14 +901,21 @@ export async function executeToolCall(params: {
     let reservationId: string | null = null;
     if (!auth.usedByok) {
       const resv = await reserveHostedCredits(params.db, {
+        dayUtc: auth.dayUtc,
         dailyCap: auth.hostedCap,
-        estimatedCredits: 1,
+        estimatedCredits: estimatedToolCredits,
         triggerSource: "tool_call",
         slug: params.server.slug,
         endpoint: tool.mode === "map" ? "/v2/map" : "/v2/scrape",
+        visitorHash: auth.visitorHash,
+        visitorCap: auth.visitorCap,
       });
       if (!resv.reserved) {
-        throw new Error("Daily hosted Firecrawl budget reached. Supply X-Firecrawl-Api-Key header.");
+        throw new Error(
+          resv.reason === "visitor_cap"
+            ? `Free daily trial limit (${auth.visitorCap} credits/day per visitor) reached. Supply X-Firecrawl-Api-Key header.`
+            : "Daily hosted Firecrawl budget reached. Supply X-Firecrawl-Api-Key header."
+        );
       }
       reservationId = resv.reservationId;
     }
@@ -1007,6 +1027,16 @@ export async function executeToolCall(params: {
     };
   }
 
+  if (auth.visitorLimitReached) {
+    throw new Error(
+      `No saved snapshot for ${params.server.slug}.${params.toolName} and your free daily trial (${auth.visitorUsedToday}/${auth.visitorCap} credits) is used. Pass X-Firecrawl-Api-Key header for live Firecrawl execution.`
+    );
+  }
+  if (auth.budgetPaused) {
+    throw new Error(
+      `No saved snapshot for ${params.server.slug}.${params.toolName} and today's free community credit pool is paused. Pass X-Firecrawl-Api-Key header for live Firecrawl execution.`
+    );
+  }
   throw new Error(
     `No verified snapshot or exact cache entry for ${params.server.slug}.${params.toolName} with those arguments. Pass X-Firecrawl-Api-Key: fc-... header for live Firecrawl execution.`
   );

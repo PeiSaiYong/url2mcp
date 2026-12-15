@@ -16,9 +16,15 @@ function normalizeParams(values: unknown[]): SqlValue[] {
 
 export function createSqliteD1(): D1Database {
   const db = new DatabaseSync(":memory:");
-  const migrationPath = path.resolve(process.cwd(), "migrations/0001_init.sql");
-  const sql = fs.readFileSync(migrationPath, "utf8");
-  db.exec(sql);
+  const migrationsDir = path.resolve(process.cwd(), "migrations");
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  for (const file of migrationFiles) {
+    const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
+    db.exec(sql);
+  }
 
   const makeStmt = (query: string, bound: SqlValue[] = []) => {
     const stmtObj = {
@@ -80,11 +86,18 @@ export function createSqliteD1(): D1Database {
       return makeStmt(query);
     },
     async batch(statements: Array<{ run: () => Promise<unknown> }>) {
-      const out = [];
-      for (const s of statements) {
-        out.push(await s.run());
+      db.exec("BEGIN");
+      try {
+        const out = [];
+        for (const s of statements) {
+          out.push(await s.run());
+        }
+        db.exec("COMMIT");
+        return out;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
       }
-      return out;
     },
     async exec(rawSql: string) {
       db.exec(rawSql);

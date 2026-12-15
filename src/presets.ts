@@ -992,6 +992,11 @@ const BOOTSTRAP_STATEMENTS = [
     id TEXT PRIMARY KEY, day_utc TEXT NOT NULL, trigger_source TEXT NOT NULL, slug TEXT NOT NULL,
     endpoint TEXT NOT NULL, credits_used INTEGER NOT NULL, used_byok INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS visitor_trial_usage (
+    reservation_id TEXT PRIMARY KEY, day_utc TEXT NOT NULL, visitor_hash TEXT NOT NULL,
+    credits_used INTEGER NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_visitor_trial_day_hash ON visitor_trial_usage (day_utc, visitor_hash)`,
 ];
 
 export async function ensurePresetsSeeded(db: D1Database): Promise<void> {
