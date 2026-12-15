@@ -15,7 +15,16 @@ import type { FetchLike } from "./firecrawl";
 import { handleMcpJsonRpc, type WaitUntilCtx } from "./mcp";
 import { buildGeneratedSkillMarkdown, ensurePresetsSeeded } from "./presets";
 import { computeAnonymousVisitorHash, sanitizeSlug, verifyWebhookAuth } from "./security";
-import { rowToCompiledServer, type CompiledServer, type DriftEventRow, type ServerRow, type WorkerEnv } from "./types";
+import {
+  CATEGORY_LABELS,
+  PRESET_CATEGORY_BY_SLUG,
+  rowToCompiledServer,
+  type CompiledServer,
+  type DriftEventRow,
+  type PresetCategory,
+  type ServerRow,
+  type WorkerEnv,
+} from "./types";
 
 function resolveBaseUrl(reqUrl: string, env: WorkerEnv): string {
   try {
@@ -42,6 +51,97 @@ function hydrateSkillForOrigin(server: CompiledServer, baseUrl: string): Compile
       baseUrl,
     }),
   };
+}
+
+const VIRTUAL_BUNDLE_SLUGS = new Set<string>(["hub", "llms", "fintech", "tech-news", "markets"]);
+
+async function resolveVirtualMcpBundle(
+  db: D1Database,
+  slug: string,
+  baseUrl: string
+): Promise<{ server: CompiledServer; toolServerByToolName: Map<string, CompiledServer> } | null> {
+  if (!VIRTUAL_BUNDLE_SLUGS.has(slug)) return null;
+
+  const rows = await db
+    .prepare("SELECT * FROM mcp_servers WHERE is_preset = 1 AND status != 'deleted' ORDER BY slug ASC")
+    .all<ServerRow>();
+
+  const matching = (rows.results ?? [])
+    .map(rowToCompiledServer)
+    .filter((s) => slug === "hub" || PRESET_CATEGORY_BY_SLUG[s.slug] === slug);
+
+  if (matching.length === 0) return null;
+
+  const toolServerByToolName = new Map<string, CompiledServer>();
+  const combinedTools = [];
+  const combinedAlexandria = [];
+
+  for (const preset of matching) {
+    for (const tool of preset.tools) {
+      combinedTools.push(tool);
+      toolServerByToolName.set(tool.name, preset);
+    }
+    for (const binding of preset.alexandriaTools) {
+      combinedAlexandria.push(binding);
+    }
+  }
+
+  const label =
+    slug === "hub"
+      ? "URL2MCP Primary-Source Hub (All 12 Presets)"
+      : `URL2MCP ${CATEGORY_LABELS[slug as PresetCategory]} Bundle`;
+  const domain = (() => {
+    try {
+      return new URL(baseUrl).hostname;
+    } catch {
+      return "url2mcp.devinpei.com";
+    }
+  })();
+
+  const bundleServer: CompiledServer = {
+    slug,
+    targetUrl: baseUrl,
+    domain,
+    title: label,
+    description:
+      slug === "hub"
+        ? `Unified read-only Remote MCP hub exposing all ${combinedTools.length} tools across ${matching.length} verified primary-source presets (LLMs, Fintech, AI & Tech News, Global Markets).`
+        : `Read-only Remote MCP category bundle exposing ${combinedTools.length} verified tools across ${matching.map((m) => m.slug).join(", ")}.`,
+    isPreset: true,
+    category: slug === "hub" ? null : (slug as PresetCategory),
+    tools: combinedTools,
+    alexandriaTools: combinedAlexandria,
+    skippedAuthRoutes: 0,
+    skillMarkdown: buildGeneratedSkillMarkdown({
+      slug,
+      title: label,
+      targetUrl: baseUrl,
+      domain,
+      tools: combinedTools,
+      alexandriaTools: combinedAlexandria,
+      baseUrl,
+    }),
+    verificationReceipt: {
+      verifiedAt: matching[0].verificationReceipt.verifiedAt,
+      totalCreditsUsed: matching.reduce((sum, m) => sum + m.creditsUsed, 0),
+      scrapeIds: [],
+      mappedUrlsCount: matching.length,
+      verifiedToolsCount: combinedTools.length,
+      droppedToolsCount: 0,
+      skippedAuthRoutes: 0,
+      alexandriaMatchCount: combinedAlexandria.length,
+      stages: [],
+    },
+    creditsUsed: 0,
+    monitorId: null,
+    status: "verified",
+    version: 1,
+    lastHealedAt: null,
+    createdAt: matching[0].createdAt,
+    updatedAt: matching[0].updatedAt,
+  };
+
+  return { server: bundleServer, toolServerByToolName };
 }
 
 function buildClientConfigs(slug: string, baseUrl: string) {
@@ -162,6 +262,18 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
 
   app.get("/api/servers/:slug", async (c) => {
     const slug = sanitizeSlug(c.req.param("slug"));
+    const baseUrl = resolveBaseUrl(c.req.url, c.env);
+    const virtualBundle = await resolveVirtualMcpBundle(c.env.DB, slug, baseUrl);
+    if (virtualBundle) {
+      return c.json({
+        ok: true,
+        server: {
+          ...virtualBundle.server,
+          configs: buildClientConfigs(virtualBundle.server.slug, baseUrl),
+        },
+      });
+    }
+
     const row = await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
       .bind(slug)
       .first<ServerRow>();
@@ -170,7 +282,6 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
       return c.json({ ok: false, error: `Server "${slug}" not found.` }, 404);
     }
 
-    const baseUrl = resolveBaseUrl(c.req.url, c.env);
     const server = hydrateSkillForOrigin(rowToCompiledServer(row), baseUrl);
     return c.json({
       ok: true,
@@ -382,10 +493,14 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
 
   app.get("/mcp/:slug", async (c) => {
     const slug = sanitizeSlug(c.req.param("slug"));
-    const row = await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
-      .bind(slug)
-      .first<ServerRow>();
-    if (!row) {
+    const baseUrl = resolveBaseUrl(c.req.url, c.env);
+    const virtualBundle = await resolveVirtualMcpBundle(c.env.DB, slug, baseUrl);
+    const row = virtualBundle
+      ? null
+      : await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
+          .bind(slug)
+          .first<ServerRow>();
+    if (!virtualBundle && !row) {
       return c.json({ ok: false, error: `MCP server "${slug}" not found.` }, 404);
     }
 
@@ -397,8 +512,7 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
       });
     }
 
-    const server = rowToCompiledServer(row);
-    const baseUrl = resolveBaseUrl(c.req.url, c.env);
+    const server = virtualBundle ? virtualBundle.server : rowToCompiledServer(row!);
     return c.json({
       ok: true,
       slug: server.slug,
@@ -415,11 +529,15 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
 
   app.post("/mcp/:slug", async (c) => {
     const slug = sanitizeSlug(c.req.param("slug"));
-    const row = await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
-      .bind(slug)
-      .first<ServerRow>();
+    const baseUrl = resolveBaseUrl(c.req.url, c.env);
+    const virtualBundle = await resolveVirtualMcpBundle(c.env.DB, slug, baseUrl);
+    const row = virtualBundle
+      ? null
+      : await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
+          .bind(slug)
+          .first<ServerRow>();
 
-    if (!row) {
+    if (!virtualBundle && !row) {
       return c.json(
         {
           jsonrpc: "2.0",
@@ -452,7 +570,8 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
     }
 
     const result = await handleMcpJsonRpc({
-      server: rowToCompiledServer(row),
+      server: virtualBundle ? virtualBundle.server : rowToCompiledServer(row!),
+      toolServerByToolName: virtualBundle?.toolServerByToolName,
       body: rpcBody,
       env: c.env,
       headers: c.req.raw.headers,
@@ -470,15 +589,20 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
 
   app.get("/skill/:slug", async (c) => {
     const slug = sanitizeSlug(c.req.param("slug"));
-    const row = await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
-      .bind(slug)
-      .first<ServerRow>();
+    const baseUrl = resolveBaseUrl(c.req.url, c.env);
+    const virtualBundle = await resolveVirtualMcpBundle(c.env.DB, slug, baseUrl);
+    const row = virtualBundle
+      ? null
+      : await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
+          .bind(slug)
+          .first<ServerRow>();
 
-    if (!row) {
+    if (!virtualBundle && !row) {
       return c.text(`Skill "${slug}" not found.`, 404);
     }
-    const baseUrl = resolveBaseUrl(c.req.url, c.env);
-    const hydrated = hydrateSkillForOrigin(rowToCompiledServer(row), baseUrl);
+    const hydrated = virtualBundle
+      ? virtualBundle.server
+      : hydrateSkillForOrigin(rowToCompiledServer(row!), baseUrl);
     return c.text(hydrated.skillMarkdown, 200, {
       "Content-Type": "text/markdown; charset=utf-8",
     });
@@ -486,16 +610,19 @@ export function createApp(options: { fetchFn?: FetchLike } = {}) {
 
   app.get("/cli/:slug", async (c) => {
     const slug = sanitizeSlug(c.req.param("slug"));
-    const row = await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
-      .bind(slug)
-      .first<ServerRow>();
+    const baseUrl = resolveBaseUrl(c.req.url, c.env);
+    const virtualBundle = await resolveVirtualMcpBundle(c.env.DB, slug, baseUrl);
+    const row = virtualBundle
+      ? null
+      : await c.env.DB.prepare("SELECT * FROM mcp_servers WHERE slug = ?")
+          .bind(slug)
+          .first<ServerRow>();
 
-    if (!row) {
+    if (!virtualBundle && !row) {
       return c.json({ ok: false, error: `Server "${slug}" not found.` }, 404);
     }
 
-    const server = rowToCompiledServer(row);
-    const baseUrl = resolveBaseUrl(c.req.url, c.env);
+    const server = virtualBundle ? virtualBundle.server : rowToCompiledServer(row!);
     const firstTool = server.tools[0];
     const sampleFlags = firstTool
       ? Object.entries(firstTool.sampleArgs)

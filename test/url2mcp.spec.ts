@@ -92,15 +92,16 @@ describe("Security, SSRF & Compliance Guardrails", () => {
   });
 });
 
-describe("All 5 Presets, MCP 2025-03-26 Transport & Zero Test-Example Overfitting", () => {
-  it("supports MCP 2025-03-26 SSE 405, JSON-RPC batches, ID-less notifications, and all 5 presets", async () => {
+describe("All 12 Presets, Virtual Hub/Category Bundles, MCP 2025-03-26 Transport & Zero Overfitting", () => {
+  it("supports MCP 2025-03-26 SSE 405, JSON-RPC batches, ID-less notifications, all 12 presets, and /mcp/hub + /mcp/:category bundles", async () => {
     const app = createApp();
     const env = makeEnv();
 
-    // 1. Fresh D1 reports 0 live hosted credits used today (preset_seed excluded)
+    // 1. Fresh D1 reports 12 presets and 0 live hosted credits used today (preset_seed excluded)
     const tel = await app.request("/api/telemetry", {}, env);
-    const telJson = (await tel.json()) as { serverCount: number; hostedBudget: { usedToday: number } };
-    expect(telJson.serverCount).toBe(5);
+    const telJson = (await tel.json()) as { serverCount: number; presetCount: number; hostedBudget: { usedToday: number } };
+    expect(telJson.serverCount).toBe(12);
+    expect(telJson.presetCount).toBe(12);
     expect(telJson.hostedBudget.usedToday).toBe(0);
 
     // 2. GET /mcp/:slug with Accept: text/event-stream returns 405 Allow: POST
@@ -168,13 +169,20 @@ describe("All 5 Presets, MCP 2025-03-26 Transport & Zero Test-Example Overfittin
     expect(openList[0].documentNumber).toBe("2026-25259");
     expect(openList[0].commentCloseDate).toBe("2027-01-29");
 
-    // 6. All 5 presets pass tools/call and skill origin reflects request host
+    // 6. All 12 presets pass tools/call and skill origin reflects request host
     const checks: Array<[string, string, Record<string, unknown>, string]> = [
       ["ycombinator", "get_yc_company_profile", { slug: "legion-health" }, "Legion Health"],
       ["ollama", "get_ollama_model_spec", { model_tag: "qwen3-coder:30b" }, "qwen3moe"],
       ["astral", "lookup_uv_cli_command", { command: "sync" }, "uv sync"],
       ["arena", "compare_arena_models", { model_a: "Claude Fable 5.2", model_b: "Gemini 4 Neon" }, "Claude Fable 5.2 (Max)"],
       ["federal-register", "get_federal_document_detail", { document_number: "2026-25444" }, "@federalregister-gov/government-publication/get_document"],
+      ["vllm", "search_vllm_supported_models", { query: "DeepSeek" }, "DeepseekV4ForCausalLM"],
+      ["bis", "list_bis_press_releases", { query: "Basel" }, "Hong Kong SAR compliant"],
+      ["ecb", "get_ecb_fx_reference_rates", { currency: "USD,JPY" }, "1.0754"],
+      ["hkma", "list_hkma_press_releases", { query: "HKEX" }, "After-Hours Trading"],
+      ["lobsters", "get_lobsters_story_thread", { short_id: "3dxee8" }, "bcantrill"],
+      ["federal-reserve", "read_fed_release", { release_id: "monetary20261209a" }, "4 to 4-1/4 percent"],
+      ["nasdaq-trader", "get_ticker_halt_status", { symbol: "ABSI" }, "LUDP"],
     ];
     for (const [slug, tool, args, expected] of checks) {
       const res = await rpcCall(app, env, slug, {
@@ -186,11 +194,264 @@ describe("All 5 Presets, MCP 2025-03-26 Transport & Zero Test-Example Overfittin
       expect(JSON.stringify(res.json)).toContain(expected);
     }
 
+    // 7. Unified /mcp/hub exposes all 36 uniquely named tools and routes calls across categories
+    const hubList = await rpcCall(app, env, "hub", { jsonrpc: "2.0", id: 20, method: "tools/list" });
+    const hubTools = (hubList.json as { result: { tools: Array<{ name: string }> } }).result.tools;
+    expect(hubTools.length).toBe(36);
+    expect(new Set(hubTools.map((t) => t.name)).size).toBe(36);
+
+    const hubCall = await rpcCall(app, env, "hub", {
+      jsonrpc: "2.0",
+      id: 21,
+      method: "tools/call",
+      params: { name: "get_ecb_fx_reference_rates", arguments: { currency: "USD,SGD" } },
+    });
+    expect((hubCall.json as { result: { isError: boolean } }).result.isError).toBe(false);
+    expect(JSON.stringify(hubCall.json)).toContain("1.0754");
+    expect(JSON.stringify(hubCall.json)).toContain("1.3968");
+
+    // 7b. Exact NASDAQ market filter excludes "Non NASDAQ" (XIGV), and Dec 14 SLTE is not marked haltedOnFeedDate
+    const ndaqMarket = await rpcCall(app, env, "nasdaq-trader", {
+      jsonrpc: "2.0",
+      id: 23,
+      method: "tools/call",
+      params: { name: "list_equity_trade_halts", arguments: { market: "NASDAQ", limit: 10 } },
+    });
+    expect(JSON.stringify(ndaqMarket.json)).toContain("ABSI");
+    expect(JSON.stringify(ndaqMarket.json)).not.toContain("XIGV");
+
+    const slteStatus = await rpcCall(app, env, "nasdaq-trader", {
+      jsonrpc: "2.0",
+      id: 24,
+      method: "tools/call",
+      params: { name: "get_ticker_halt_status", arguments: { symbol: "SLTE" } },
+    });
+    expect(JSON.stringify(slteStatus.json)).toContain('"haltedOnFeedDate":false');
+
+    // 7c. Lobsters newest feed returns chronological Dec 15 newest snapshot (not hottest)
+    const lobNewest = await rpcCall(app, env, "lobsters", {
+      jsonrpc: "2.0",
+      id: 25,
+      method: "tools/call",
+      params: { name: "list_lobsters_frontpage", arguments: { feed: "newest", limit: 4 } },
+    });
+    expect(JSON.stringify(lobNewest.json)).toContain("0cbxbg");
+    expect(JSON.stringify(lobNewest.json)).not.toContain("3dxee8");
+
+    // 8. Category bundle /mcp/fintech exposes 9 tools across bis, ecb, hkma
+    const fintechList = await rpcCall(app, env, "fintech", { jsonrpc: "2.0", id: 22, method: "tools/list" });
+    const fintechTools = (fintechList.json as { result: { tools: Array<{ name: string }> } }).result.tools;
+    expect(fintechTools.length).toBe(9);
+
     // Dynamic host hydration in /skill/:slug + sample args in example commands
     const skillRes = await app.request("https://custom.example.workers.dev/skill/federal-register", {}, env);
     const skillMd = await skillRes.text();
     expect(skillMd).toContain("https://custom.example.workers.dev/mcp/federal-register");
     expect(skillMd).toContain('--arg document_number="2026-25444"');
+  });
+
+  it("parses live Firecrawl rawHtml XML/RSS and JSON feeds for new primary-source presets", async () => {
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (url.endsWith("/v2/scrape")) {
+        const target = String(body.url ?? "");
+        if (target.includes("eurofxref-daily.xml")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                markdown: "",
+                rawHtml: '<gesmes:Envelope><Cube><Cube time="2026-12-15"><Cube currency="USD" rate="1.0812"/><Cube currency="JPY" rate="172.45"/></Cube></Cube></gesmes:Envelope>',
+                metadata: { statusCode: 200, scrapeId: "scr-ecb-fx", creditsUsed: 1 },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (target.includes("all_pressrels.rss")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                markdown: "",
+                rawHtml: '<rss><channel><item><title>Basel IV Live Update</title><link>https://www.bis.org/media-releases/20261215-test</link><dc:date>2026-12-15T12:00:00Z</dc:date><description>Live Basel test.</description></item></channel></rss>',
+                metadata: { statusCode: 200, scrapeId: "scr-bis-rss", creditsUsed: 1 },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (target.includes("lobste.rs/hottest.json")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                markdown: "",
+                rawHtml: JSON.stringify([
+                  { short_id: "live01", title: "Live Systems Post", url: "https://example.org/post", comments_url: "https://lobste.rs/s/live01", score: 42, comment_count: 7, tags: ["systems"], created_at: "2026-12-15T10:00:00Z" },
+                ]),
+                metadata: { statusCode: 200, scrapeId: "scr-lob-live", creditsUsed: 1 },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (target.includes("lobste.rs/s/pre01.json")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                markdown: "",
+                rawHtml: JSON.stringify({
+                  short_id: "pre01",
+                  title: "Thread with HTML pre block in comment",
+                  url: "https://example.org/pre",
+                  comments_url: "https://lobste.rs/s/pre01",
+                  score: 12,
+                  comment_count: 1,
+                  tags: ["web"],
+                  created_at: "2026-12-15T11:00:00Z",
+                  comments: [{ commenting_user: "alice", score: 5, comment_plain: "Use <pre>hello</pre> safely" }],
+                }),
+                metadata: { statusCode: 200, scrapeId: "scr-lob-pre", creditsUsed: 1 },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (target.includes("feed=tradehalts")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                markdown: "",
+                rawHtml: '<rss><channel><item><ndaq:IssueSymbol>NVDA</ndaq:IssueSymbol><ndaq:IssueName>NVIDIA Corp</ndaq:IssueName><ndaq:Market>NASDAQ</ndaq:Market><ndaq:ReasonCode>T1</ndaq:ReasonCode><ndaq:HaltDate>12/15/2026</ndaq:HaltDate><ndaq:HaltTime>10:15:00</ndaq:HaltTime><ndaq:ResumptionTradeTime></ndaq:ResumptionTradeTime></item></channel></rss>',
+                metadata: { statusCode: 200, scrapeId: "scr-ndaq-live", creditsUsed: 1 },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const app = createApp({ fetchFn: mockFetch });
+    const env = makeEnv();
+    const byok = { "X-Firecrawl-Api-Key": "fc-test-byok-live" };
+
+    const ecbRes = await rpcCall(app, env, "ecb", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "get_ecb_fx_reference_rates", arguments: { currency: "USD", fresh: true } },
+    }, byok);
+    expect(JSON.stringify(ecbRes.json)).toContain("1.0812");
+
+    // Requesting a missing currency code in a comma-separated list must error instead of silently dropping SGD
+    const ecbMissingRes = await rpcCall(app, env, "ecb", {
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: { name: "get_ecb_fx_reference_rates", arguments: { currency: "USD,SGD", fresh: true } },
+    }, byok);
+    expect((ecbMissingRes.json as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Virtual hub metadata and CLI metadata endpoints must return 200 with all 36 tools
+    const hubInfoRes = await app.fetch(new Request("http://localhost/api/servers/hub"), env);
+    expect(hubInfoRes.status).toBe(200);
+    const hubInfo = (await hubInfoRes.json()) as { ok: boolean; server: { slug: string; tools: unknown[] } };
+    expect(hubInfo.ok).toBe(true);
+    expect(hubInfo.server.slug).toBe("hub");
+    expect(hubInfo.server.tools.length).toBe(36);
+
+    const hubCliRes = await app.fetch(new Request("http://localhost/cli/hub"), env);
+    expect(hubCliRes.status).toBe(200);
+
+    const bisRes = await rpcCall(app, env, "bis", {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "list_bis_press_releases", arguments: { query: "Basel", fresh: true } },
+    }, byok);
+    expect(JSON.stringify(bisRes.json)).toContain("Basel IV Live Update");
+
+    const lobRes = await rpcCall(app, env, "lobsters", {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "list_lobsters_frontpage", arguments: { feed: "hottest", fresh: true } },
+    }, byok);
+    expect(JSON.stringify(lobRes.json)).toContain("Live Systems Post");
+
+    const ndaqRes = await rpcCall(app, env, "nasdaq-trader", {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "list_equity_trade_halts", arguments: { active_only: true, fresh: true } },
+    }, byok);
+    expect(JSON.stringify(ndaqRes.json)).toContain("NVDA");
+    expect(JSON.stringify(ndaqRes.json)).toContain("Halt - News Pending");
+
+    // Verify Lobsters JSON containing <pre>hello</pre> inside a comment parses intact
+    const lobPreRes = await rpcCall(app, env, "lobsters", {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "get_lobsters_story_thread", arguments: { short_id: "pre01", fresh: true } },
+    }, byok);
+    expect(JSON.stringify(lobPreRes.json)).toContain("Thread with HTML pre block in comment");
+    expect(JSON.stringify(lobPreRes.json)).toContain("alice");
+
+    // Verify malformed non-RSS HTML from Nasdaq Trader returns an error instead of false haltedOnFeedDate:false
+    const brokenApp = createApp({
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            data: { markdown: "Maintenance", rawHtml: "<html><body>Maintenance</body></html>", metadata: { statusCode: 200, creditsUsed: 1 } },
+          }),
+          { status: 200 }
+        ),
+    });
+    const brokenNdaq = await rpcCall(brokenApp, makeEnv(), "nasdaq-trader", {
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: { name: "get_ticker_halt_status", arguments: { symbol: "NVDA", fresh: true } },
+    }, byok);
+    expect((brokenNdaq.json as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Verify truncated RSS XML returns isError: true
+    const truncatedXmlApp = createApp({
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            data: { markdown: "", rawHtml: "<rss><channel><item><title>Truncated</title>", metadata: { statusCode: 200, creditsUsed: 1 } },
+          }),
+          { status: 200 }
+        ),
+    });
+    const truncatedBis = await rpcCall(truncatedXmlApp, makeEnv(), "bis", {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "list_bis_press_releases", arguments: { fresh: true } },
+    }, byok);
+    expect((truncatedBis.json as { result: { isError: boolean } }).result.isError).toBe(true);
+
+    // Verify Lobsters error/maintenance JSON returns isError: true
+    const maintLobApp = createApp({
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            data: { markdown: "", rawHtml: '[{"error":"Maintenance"}]', metadata: { statusCode: 200, creditsUsed: 1 } },
+          }),
+          { status: 200 }
+        ),
+    });
+    const maintLob = await rpcCall(maintLobApp, makeEnv(), "lobsters", {
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: { name: "list_lobsters_frontpage", arguments: { feed: "hottest", fresh: true } },
+    }, byok);
+    expect((maintLob.json as { result: { isError: boolean } }).result.isError).toBe(true);
   });
 });
 
@@ -847,15 +1108,15 @@ describe("Live Firecrawl Tool Coverage, Freshness, Gated Boundaries & Compile Ac
       expect(r.visitor_hash).not.toContain("203.0.113");
     }
 
-    // 6. Telemetry reports presetCount=5, visitorCap=3, visitorRemainingToday=1 for Visitor A
+    // 6. Telemetry reports presetCount=12, visitorCap=3, visitorRemainingToday=1 for Visitor A
     const telA = await app.request("/api/telemetry", { headers: { "CF-Connecting-IP": "203.0.113.10" } }, env);
     const telAJson = (await telA.json()) as {
       serverCount: number;
       presetCount: number;
       hostedBudget: { usedToday: number; dailyCap: number; visitorCap: number; visitorUsedToday: number; visitorRemainingToday: number };
     };
-    expect(telAJson.presetCount).toBe(5);
-    expect(telAJson.serverCount).toBe(7);
+    expect(telAJson.presetCount).toBe(12);
+    expect(telAJson.serverCount).toBe(14);
     expect(telAJson.hostedBudget).toMatchObject({
       usedToday: 4,
       dailyCap: 100,
@@ -916,7 +1177,7 @@ describe("Live Firecrawl Tool Coverage, Freshness, Gated Boundaries & Compile Ac
 });
 
 describe("AXI CLI Strict Reference TOON Decoding & Flag Discipline", () => {
-  it("emits reference-decodable TOON for every command, handles --arm-monitor=false, and runs all 15 generated SKILL.md example commands", async () => {
+  it("emits reference-decodable TOON for every command, handles --arm-monitor=false, and runs all 36 generated SKILL.md example commands", async () => {
     const app = createApp();
     const env = makeEnv();
 
@@ -947,8 +1208,8 @@ describe("AXI CLI Strict Reference TOON Decoding & Flag Discipline", () => {
         encoding: "utf8",
       });
       const homeDecoded = decodeToon(homeOut) as { count: string; servers: Array<{ slug: string }> };
-      expect(homeDecoded.count).toBe("5 of 5 total");
-      expect(homeDecoded.servers.length).toBe(5);
+      expect(homeDecoded.count).toBe("12 of 12 total");
+      expect(homeDecoded.servers.length).toBe(12);
 
       // 2. View truncated & --full both decode strictly as valid TOON
       const { stdout: viewTrunc } = await execFileAsync(
@@ -967,6 +1228,16 @@ describe("AXI CLI Strict Reference TOON Decoding & Flag Discipline", () => {
       );
       const viewFullDecoded = decodeToon(viewFull) as { skill: string };
       expect(viewFullDecoded.skill).toContain("@federalregister-gov/government-publication/search_documents");
+
+      // 2b. Virtual hub bundle view succeeds via CLI
+      const { stdout: viewHub } = await execFileAsync(
+        process.execPath,
+        [cliPath, "view", "hub", "--api", apiUrl],
+        { encoding: "utf8" }
+      );
+      const viewHubDecoded = decodeToon(viewHub) as { server: { slug: string }; tools: unknown[] };
+      expect(viewHubDecoded.server.slug).toBe("hub");
+      expect(viewHubDecoded.tools.length).toBe(36);
 
       // 3. Call decodes strictly as valid TOON
       const { stdout: callOut } = await execFileAsync(
@@ -1016,8 +1287,21 @@ describe("AXI CLI Strict Reference TOON Decoding & Flag Discipline", () => {
       expect(errDecoded.error).toContain("unknown flag --bogus");
       expect(errDecoded.help).toContain("valid flags for `list`");
 
-      // 6. Execute ALL 15 generated SKILL.md example calls across all 5 presets!
-      for (const presetSlug of ["ycombinator", "ollama", "astral", "arena", "federal-register"]) {
+      // 6. Execute ALL 36 generated SKILL.md example calls across all 12 presets!
+      for (const presetSlug of [
+        "arena",
+        "ollama",
+        "vllm",
+        "bis",
+        "ecb",
+        "hkma",
+        "lobsters",
+        "ycombinator",
+        "astral",
+        "federal-reserve",
+        "nasdaq-trader",
+        "federal-register",
+      ]) {
         const skillRes = await fetch(`${apiUrl}/skill/${presetSlug}`);
         const md = await skillRes.text();
         const matches = [...md.matchAll(/- Example call: `node bin\/url2mcp\.mjs ([^`]+)`/g)];
@@ -1030,8 +1314,10 @@ describe("AXI CLI Strict Reference TOON Decoding & Flag Discipline", () => {
             [cliPath, ...finalArgs, "--api", apiUrl],
             { encoding: "utf8" }
           );
-          const decoded = decodeToon(stdout) as { receipt?: { slug?: string } };
+          const decoded = decodeToon(stdout) as { error?: string; data?: Record<string, unknown>; data_preview?: string; receipt?: { slug?: string } };
+          expect(decoded.error).toBeUndefined();
           expect(decoded.receipt?.slug).toBe(presetSlug);
+          expect(Boolean(decoded.data || decoded.data_preview)).toBe(true);
         }
       }
 

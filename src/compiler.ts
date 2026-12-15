@@ -569,7 +569,7 @@ export async function compilePublicWebsite(params: {
         ok: false,
         status: 429,
         code: "hosted_budget_paused",
-        error: `Daily hosted Firecrawl budget (${auth.hostedUsedToday}/${auth.hostedCap} credits) cannot cover estimated ${estimatedCredits} credits. Supply your own key via X-Firecrawl-Api-Key header or test the 5 pre-compiled presets.`,
+        error: `Daily hosted Firecrawl budget (${auth.hostedUsedToday}/${auth.hostedCap} credits) cannot cover estimated ${estimatedCredits} credits. Supply your own key via X-Firecrawl-Api-Key header or test the ${PRESET_MAP.size} pre-compiled presets.`,
       };
     }
     return {
@@ -577,7 +577,7 @@ export async function compilePublicWebsite(params: {
       status: 402,
       code: "firecrawl_key_required",
       error:
-        "Compiling a brand-new URL requires a Firecrawl API key (pass X-Firecrawl-Api-Key: fc-... header or configure FIRECRAWL_API_KEY secret). All 5 verified presets work immediately with zero key.",
+        `Compiling a brand-new URL requires a Firecrawl API key (pass X-Firecrawl-Api-Key: fc-... header or configure FIRECRAWL_API_KEY secret). All ${PRESET_MAP.size} verified presets work immediately with zero key.`,
     };
   }
 

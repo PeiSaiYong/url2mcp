@@ -11,7 +11,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="URL2MCP" />
     <meta property="og:title" content="Turn a public URL into an MCP server" />
-    <meta property="og:description" content="Explore 15 read-only tools built with Firecrawl. Try the examples without an API key." />
+    <meta property="og:description" content="Explore 36 read-only primary-source MCP tools across LLMs, Fintech, AI/Tech News, and Global Markets. Try them without an API key." />
     <meta property="og:image" content="/social.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -75,7 +75,7 @@
               <svg aria-hidden="true" class="flame"><use href="/icons.svg#flame"/></svg>Built with Firecrawl
             </a>
             <h1 id="headline" data-enter-whole>Turn a public URL <br />into an <span>MCP server.</span></h1>
-            <p>Firecrawl maps the site. URL2MCP builds read-only tools for Claude and Cursor. <a id="try-examples" href="#playground" class="example-link">Try <span id="example-count">15 tools</span> without a key</a></p>
+            <p>Firecrawl maps the site. URL2MCP builds read-only tools for Claude and Cursor. <a id="try-examples" href="#playground" class="example-link">Try <span id="example-count">36 tools</span> without a key</a></p>
             <form id="compile-form" novalidate>
               <div class="compile-label">
                 <label for="target-url-input">Website URL</label>
@@ -124,6 +124,13 @@
           <span class="status" id="header-status-tag" role="status">Loading presets…</span>
         </div>
         <noscript>Enable JavaScript to try the presets or compile a site. You can also <a href="https://github.com/PeiSaiYong/url2mcp#readme">run the examples in a terminal</a>.</noscript>
+        <div id="category-tabs" role="group" aria-label="Preset categories">
+          <button type="button" data-category="all" aria-pressed="true">All <span>12</span></button>
+          <button type="button" data-category="llms" aria-pressed="false">LLMs <span>3</span></button>
+          <button type="button" data-category="fintech" aria-pressed="false">Fintech <span>3</span></button>
+          <button type="button" data-category="tech-news" aria-pressed="false">AI &amp; Tech News <span>3</span></button>
+          <button type="button" data-category="markets" aria-pressed="false">Global Markets <span>3</span></button>
+        </div>
         <div id="preset-list" role="group" aria-label="Preset servers"></div>
         <div id="custom-servers" hidden>
           <label for="custom-select">Public servers</label>
@@ -207,6 +214,11 @@
         <div class="section-heading">
           <h2 id="connect-title">Connect</h2>
           <span class="subtitle">Use <strong id="connect-server">the selected server</strong> in your client</span>
+          <div id="export-scope" role="group" aria-label="Connection scope">
+            <button type="button" data-scope="server" aria-pressed="true">Selected server</button>
+            <button type="button" data-scope="category" aria-pressed="false">Category bundle</button>
+            <button type="button" data-scope="hub" aria-pressed="false">All 12 hub</button>
+          </div>
         </div>
         <div class="panel export-panel">
           <div id="export-tabs" role="group" aria-label="Integration format">

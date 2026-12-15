@@ -2,23 +2,40 @@ const $ = (id) => document.getElementById(id);
 const state = {
   servers: [],
   server: null,
+  category: "all",
   exportTab: "claude",
+  exportScope: "server",
+  exportSkillReqId: 0,
   key: "",
   hostedConfigured: null,
   trialRemaining: 0,
   dailyRemaining: 0,
   dailyCap: 100,
   visitorCap: 10,
-  presetCount: 5,
+  presetCount: 12,
   requestId: 0,
 };
 
+const categoryLabels = {
+  llms: "LLMs & Benchmarks",
+  fintech: "Fintech & Regulation",
+  "tech-news": "AI & Tech News",
+  markets: "Global Markets & Macro",
+};
+
 const presets = new Map([
-  ["ycombinator", ["Y Combinator", "ycombinator.png", "Startup directory"]],
-  ["ollama", ["Ollama", "ollama.png", "Model library"]],
-  ["astral", ["Astral", "astral.png", "Python docs"]],
-  ["arena", ["Arena", "arena.svg", "AI leaderboards"]],
-  ["federal-register", ["Federal Register", "federal-register.svg", "US regulations"]],
+  ["arena", ["Arena", "arena.svg", "AI leaderboards", "llms"]],
+  ["ollama", ["Ollama", "ollama.png", "Model library", "llms"]],
+  ["vllm", ["vLLM", "vllm.svg", "LLM serving docs", "llms"]],
+  ["bis", ["BIS", "bis.svg", "Global central banks", "fintech"]],
+  ["ecb", ["ECB", "ecb.svg", "Eurozone & FX rates", "fintech"]],
+  ["hkma", ["HKMA", "hkma.svg", "APAC fintech & rails", "fintech"]],
+  ["lobsters", ["Lobsters", "lobsters.svg", "Zero-hype tech news", "tech-news"]],
+  ["ycombinator", ["Y Combinator", "ycombinator.png", "Startup directory", "tech-news"]],
+  ["astral", ["Astral", "astral.png", "Python toolchain", "tech-news"]],
+  ["federal-reserve", ["Federal Reserve", "federal-reserve.svg", "FOMC & policy", "markets"]],
+  ["nasdaq-trader", ["Nasdaq Trader", "nasdaq-trader.svg", "Live equity halts", "markets"]],
+  ["federal-register", ["Federal Register", "federal-register.svg", "US federal filings", "markets"]],
 ]);
 
 function element(tag, text, className) {
@@ -301,11 +318,29 @@ function renderServers() {
   $("example-count").textContent = count ? `${count} tool${count === 1 ? "" : "s"}` : "presets";
   $("header-status-tag").textContent = `${verified} of ${builtIn.length} presets verified`;
   $("header-status-tag").classList.toggle("ok", verified > 0 && verified === builtIn.length);
+
+  for (const tabBtn of $("category-tabs").children) {
+    const cat = tabBtn.dataset.category;
+    tabBtn.setAttribute("aria-pressed", String(cat === state.category));
+    const badge = tabBtn.querySelector("span");
+    if (badge) {
+      const catCount = cat === "all"
+        ? builtIn.length
+        : builtIn.filter((s) => (s.category || presets.get(s.slug)?.[3]) === cat).length;
+      badge.textContent = String(catCount);
+    }
+  }
+
+  const visiblePresets = state.category === "all"
+    ? builtIn
+    : builtIn.filter((server) => (server.category || presets.get(server.slug)?.[3]) === state.category);
+
   $("preset-list").replaceChildren();
-  for (const server of builtIn) {
+  for (const server of visiblePresets) {
     const btn = element("button", undefined, "preset");
     btn.type = "button";
     btn.dataset.slug = server.slug;
+    btn.setAttribute("aria-pressed", String(state.server?.slug === server.slug));
     btn.title = server.targetUrl;
     const info = presets.get(server.slug);
     if (info) {
@@ -330,6 +365,27 @@ function renderServers() {
     $("custom-select").add(new Option(`${server.title} · ${server.slug}`, server.slug));
   }
 }
+$("category-tabs").addEventListener("click", (event) => {
+  const target = event.target.closest("[data-category]");
+  if (!target) return;
+  const nextCategory = target.dataset.category;
+  if (!nextCategory) return;
+  state.category = nextCategory;
+  const url = new URL(location.href);
+  if (nextCategory === "all") url.searchParams.delete("category");
+  else url.searchParams.set("category", nextCategory);
+  history.replaceState(null, "", url);
+  renderServers();
+  const builtIn = state.servers.filter((s) => s.isPreset);
+  const inCat = nextCategory === "all"
+    ? builtIn
+    : builtIn.filter((s) => (s.category || presets.get(s.slug)?.[3]) === nextCategory);
+  if (inCat.length && (!state.server || !inCat.some((s) => s.slug === state.server.slug))) {
+    selectServer(inCat[0], true);
+  } else if (state.server) {
+    renderExport();
+  }
+});
 $("custom-select").addEventListener("change", (event) => {
   selectServer(state.servers.find((server) => server.slug === event.target.value));
 });
@@ -444,13 +500,20 @@ async function loadServers() {
     state.servers = data.servers.sort((a, b) => rank(a) - rank(b));
     state.total = data.total ?? data.servers.length;
     const query = new URLSearchParams(location.search);
+    const reqCat = query.get("category");
+    if (reqCat && (reqCat === "all" || Object.hasOwn(categoryLabels, reqCat))) {
+      state.category = reqCat;
+    }
     const slug = query.get("server") || query.get("preset") || state.server?.slug;
     if (slug && !state.servers.some(s => s.slug === slug) && /^[a-z0-9-]{1,48}$/.test(slug)) {
       const requested = await (await fetch(`/api/servers/${slug}`)).json();
       if (requested.ok && requested.server) state.servers.push(requested.server);
     }
     renderServers();
-    selectServer(state.servers.find((server) => server.slug === slug) || state.servers[0], false);
+    const visibleDefault = state.category === "all"
+      ? state.servers[0]
+      : state.servers.find((s) => s.isPreset && (s.category || presets.get(s.slug)?.[3]) === state.category) || state.servers[0];
+    selectServer(state.servers.find((server) => server.slug === slug) || visibleDefault, false);
     if (slug && state.server.slug !== slug) {
       showNotice("server-alert", "This server isn’t available. Showing a starter preset instead.");
     }
@@ -801,39 +864,76 @@ $("compile-form").addEventListener("submit", async (event) => {
   }
 });
 
-// Connection snippets always follow the selected server.
+// Connection snippets follow the selected server or bundle scope.
 function endpoint() {
   return `${location.origin}/mcp/${state.server.slug}`;
+}
+function activeExportTarget() {
+  if (state.exportScope === "hub") {
+    return {
+      slug: "hub",
+      label: `all ${state.presetCount} presets hub`,
+      url: `${location.origin}/mcp/hub`,
+      isBundle: true,
+    };
+  }
+  if (state.exportScope === "category") {
+    const cat = state.category !== "all"
+      ? state.category
+      : (state.server.category || presets.get(state.server.slug)?.[3] || "llms");
+    return {
+      slug: cat,
+      label: `${categoryLabels[cat] || cat} bundle`,
+      url: `${location.origin}/mcp/${cat}`,
+      isBundle: true,
+    };
+  }
+  return {
+    slug: state.server.slug,
+    label: displayName(state.server),
+    url: endpoint(),
+    isBundle: false,
+  };
 }
 $("copy-endpoint-btn").addEventListener("click", (event) => copyText(endpoint(), event.currentTarget));
 $("copy-export-btn").addEventListener("click", (event) => copyText($("export-code").textContent, event.currentTarget));
 
 function renderExport() {
-  const { slug, skillMarkdown } = state.server;
+  const reqId = ++state.exportSkillReqId;
+  $("copy-export-btn").disabled = false;
+  const { skillMarkdown } = state.server;
+  const target = activeExportTarget();
+  const slug = target.slug;
+  const targetUrl = target.url;
   const tab = state.exportTab;
   const name = `url2mcp-${slug}`;
   const code = $("export-code");
   const caption = $("export-caption");
+  $("connect-server").textContent = target.label;
   if (tab === "claude") {
     caption.textContent = "Run in your terminal";
-    code.textContent = `claude mcp add --transport http ${name} ${endpoint()}`;
+    code.textContent = `claude mcp add --transport http ${name} ${targetUrl}`;
   } else if (tab === "cursor" || tab === "antigravity") {
     caption.textContent = tab === "cursor" ? ".cursor/mcp.json" : "mcp_config.json";
     const field = tab === "cursor" ? "url" : "serverUrl";
-    renderJSON(code, { mcpServers: { [name]: { [field]: endpoint() } } });
+    renderJSON(code, { mcpServers: { [name]: { [field]: targetUrl } } });
   } else if (tab === "curl") {
     const tool = getTool();
+    const serverCat = state.server.category || presets.get(state.server.slug)?.[3];
+    const inTargetBundle = target.slug === "hub" || serverCat === target.slug;
+    const canCallViaTarget = Boolean(tool && (!target.isBundle || (state.server.isPreset && inTargetBundle)));
     const needsKey = Boolean(tool && !state.server.isPreset && !isCachedRoutesTool(state.server, tool));
-    caption.textContent = tool
+    caption.textContent = canCallViaTarget
       ? (needsKey ? "Run in your terminal (requires FIRECRAWL_API_KEY)" : "Run the sample in your terminal")
-      : "View server details";
-    const rpc = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool?.name, arguments: tool?.sampleArgs ?? {} } };
-    code.textContent = `curl -fsS ${endpoint()}`;
-    if (tool) {
-      const body = JSON.stringify(rpc).replaceAll("'", "'\\''");
-      const keyHeader = needsKey ? ` \\\n  -H "X-Firecrawl-Api-Key: \${FIRECRAWL_API_KEY:?Set FIRECRAWL_API_KEY first}"` : "";
-      code.textContent += ` \\\n  -H 'Content-Type: application/json'${keyHeader} \\\n  -d '${body}'`;
-    }
+      : "List all tools on this endpoint";
+    const rpc = canCallViaTarget
+      ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool.name, arguments: tool.sampleArgs ?? {} } }
+      : { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    const body = JSON.stringify(rpc).replaceAll("'", "'\\''");
+    const keyHeader = canCallViaTarget && needsKey
+      ? ` \\\n  -H "X-Firecrawl-Api-Key: \${FIRECRAWL_API_KEY:?Set FIRECRAWL_API_KEY first}"`
+      : "";
+    code.textContent = `curl -fsS ${targetUrl} \\\n  -H 'Content-Type: application/json'${keyHeader} \\\n  -d '${body}'`;
   } else if (tab === "cli") {
     caption.textContent = "Run from the URL2MCP repository · TOON output";
     const tool = getTool();
@@ -844,17 +944,43 @@ function renderExport() {
       `--arg ${key}=${shQuote(value)}`
     ).join(" ");
     const keyFlag = needsKey ? ' --api-key "${FIRECRAWL_API_KEY:?Set FIRECRAWL_API_KEY first}"' : "";
-    code.textContent = tool
+    code.textContent = tool && !target.isBundle
       ? `${command}\n${command} call ${slug} ${tool.name} ${flags}${keyFlag}`.trim()
-      : command;
+      : `${command}\n${command} view ${slug}`;
   } else {
     caption.textContent = `Firecrawl Team Skill · /skill/${slug}`;
-    // A development proxy may terminate HTTPS before the Worker sees the request.
-    const generatedOrigin = new URL(state.server.configs.endpoint).origin;
-    code.textContent = skillMarkdown.replaceAll(generatedOrigin, location.origin);
+    if (target.isBundle) {
+      $("copy-export-btn").disabled = true;
+      code.textContent = `Loading /skill/${slug}…`;
+      void fetch(`/skill/${slug}`)
+        .then((res) => (res.ok ? res.text() : `curl -fsS ${location.origin}/skill/${slug}`))
+        .then((text) => {
+          if (reqId === state.exportSkillReqId && state.exportTab === "skill" && activeExportTarget().slug === slug) {
+            code.textContent = text;
+            $("copy-export-btn").disabled = false;
+          }
+        })
+        .catch(() => {
+          if (reqId === state.exportSkillReqId && state.exportTab === "skill" && activeExportTarget().slug === slug) {
+            code.textContent = `curl -fsS ${location.origin}/skill/${slug}`;
+            $("copy-export-btn").disabled = false;
+          }
+        });
+    } else {
+      // A development proxy may terminate HTTPS before the Worker sees the request.
+      const generatedOrigin = new URL(state.server.configs.endpoint).origin;
+      code.textContent = skillMarkdown.replaceAll(generatedOrigin, location.origin);
+    }
   }
   code.scrollTo(0, 0);
 }
+$("export-scope").addEventListener("click", (event) => {
+  const target = event.target.closest("[data-scope]");
+  if (!target) return;
+  state.exportScope = target.dataset.scope;
+  for (const btn of $("export-scope").children) btn.setAttribute("aria-pressed", String(btn === target));
+  if (state.server) renderExport();
+});
 $("export-tabs").addEventListener("click", (event) => {
   const target = event.target.closest("[data-tab]");
   if (!target) return;

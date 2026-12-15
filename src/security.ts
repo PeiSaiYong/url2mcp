@@ -20,6 +20,11 @@ export const RESERVED_SLUGS = new Set([
   "mcp",
   "skill",
   "cli",
+  "hub",
+  "llms",
+  "fintech",
+  "tech-news",
+  "markets",
 ]);
 
 const AUTH_ROUTE_SEGMENTS = [

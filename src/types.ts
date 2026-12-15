@@ -65,6 +65,30 @@ export interface VerificationReceipt {
   stages: VerificationStage[];
 }
 
+export type PresetCategory = "llms" | "fintech" | "tech-news" | "markets";
+
+export const CATEGORY_LABELS: Record<PresetCategory, string> = {
+  llms: "LLMs & Benchmarks",
+  fintech: "Fintech & Regulation",
+  "tech-news": "AI & Tech News",
+  markets: "Global Markets & Macro",
+};
+
+export const PRESET_CATEGORY_BY_SLUG: Record<string, PresetCategory> = {
+  arena: "llms",
+  ollama: "llms",
+  vllm: "llms",
+  bis: "fintech",
+  ecb: "fintech",
+  hkma: "fintech",
+  lobsters: "tech-news",
+  ycombinator: "tech-news",
+  astral: "tech-news",
+  "federal-reserve": "markets",
+  "nasdaq-trader": "markets",
+  "federal-register": "markets",
+};
+
 export interface CompiledServer {
   slug: string;
   targetUrl: string;
@@ -72,6 +96,7 @@ export interface CompiledServer {
   title: string;
   description: string;
   isPreset: boolean;
+  category?: PresetCategory | null;
   tools: McpToolDefinition[];
   alexandriaTools: AlexandriaToolBinding[];
   skippedAuthRoutes: number;
@@ -148,6 +173,7 @@ export function rowToCompiledServer(row: ServerRow): CompiledServer {
     title: row.title,
     description: row.description,
     isPreset: row.is_preset === 1,
+    category: PRESET_CATEGORY_BY_SLUG[row.slug] ?? null,
     tools: JSON.parse(row.tools_json) as McpToolDefinition[],
     alexandriaTools: JSON.parse(row.alexandria_tools_json) as AlexandriaToolBinding[],
     skippedAuthRoutes: row.skipped_auth_routes,

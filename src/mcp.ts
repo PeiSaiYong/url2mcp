@@ -7,12 +7,19 @@ import {
 } from "./compiler";
 import {
   FirecrawlClient,
+  NASDAQ_HALT_REASON_CODES,
   parseArenaLeaderboardMarkdown,
   parseArenaNewReleasesMarkdown,
   parseAstralCliMarkdown,
+  parseEcbFxRates,
   parseFederalRegisterResponse,
+  parseLobstersStories,
+  parseLobstersThread,
+  parseNasdaqTradeHalts,
   parseOllamaModelMarkdown,
   parseOllamaTagsMarkdown,
+  parseRssItems,
+  parseVllmSupportedModels,
   parseYcCompanyMarkdown,
   parseYcJobsMarkdown,
   type FetchLike,
@@ -380,6 +387,323 @@ function executePresetSnapshotTool(
           asOf: today,
           count: Math.min(openRules.length, perPage),
           openCommentRules: openRules.slice(0, perPage),
+        },
+      };
+    }
+  }
+
+  // 6. vLLM preset
+  if (slug === "vllm") {
+    const models = (snap.supportedModels as Array<Record<string, unknown>>) ?? [];
+    const docs = (snap.docs as Array<Record<string, unknown>>) ?? [];
+    if (toolName === "search_vllm_supported_models") {
+      const q = strArg(args, "query").toLowerCase();
+      const limit = numArg(args, "limit", 8, 1, 25);
+      const matches = models.filter(
+        (m) => !q || `${m.architecture} ${m.models} ${m.exampleRepo}`.toLowerCase().includes(q)
+      );
+      return {
+        sourceUrl: "https://docs.vllm.ai/en/latest/models/supported_models.html",
+        alexandriaRef: null,
+        data: { query: q || null, count: Math.min(matches.length, limit), models: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "search_vllm_docs") {
+      const q = strArg(args, "query").toLowerCase();
+      const limit = numArg(args, "limit", 8, 1, 20);
+      const matches = docs.filter(
+        (d) => !q || `${d.path} ${d.title} ${d.summary}`.toLowerCase().includes(q)
+      );
+      return {
+        sourceUrl: "https://docs.vllm.ai/en/latest/",
+        alexandriaRef: null,
+        data: { query: q || null, count: Math.min(matches.length, limit), pages: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "get_vllm_guide") {
+      const relPath = strArg(args, "path").replace(/^\/+/, "");
+      const found = docs.find((d) => String(d.path) === relPath && typeof d.markdown === "string");
+      if (!found) return null;
+      return {
+        sourceUrl: String(found.url),
+        alexandriaRef: null,
+        data: { ...found, snapshotScope: "cached_excerpt" },
+      };
+    }
+  }
+
+  // 7. BIS preset
+  if (slug === "bis") {
+    const pressReleases = (snap.pressReleases as Array<Record<string, unknown>>) ?? [];
+    const speeches = (snap.speeches as Array<Record<string, unknown>>) ?? [];
+    if (toolName === "list_bis_press_releases") {
+      const q = strArg(args, "query").toLowerCase();
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const matches = pressReleases.filter(
+        (r) => !q || `${r.title} ${r.category ?? ""} ${r.summary ?? ""}`.toLowerCase().includes(q)
+      );
+      return {
+        sourceUrl: "https://www.bis.org/doclist/all_pressrels.rss",
+        alexandriaRef: null,
+        data: { query: q || null, count: Math.min(matches.length, limit), releases: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "list_central_banker_speeches") {
+      const q = strArg(args, "query").toLowerCase();
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const matches = speeches.filter(
+        (s) => !q || `${s.title} ${s.summary ?? ""}`.toLowerCase().includes(q)
+      );
+      return {
+        sourceUrl: "https://www.bis.org/doclist/cbspeeches.rss",
+        alexandriaRef: null,
+        data: { query: q || null, count: Math.min(matches.length, limit), speeches: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "read_bis_publication") {
+      const targetUrl = strArg(args, "url").replace(/\/$/, "");
+      const found = [...pressReleases, ...speeches].find(
+        (item) => String(item.url).replace(/\/$/, "") === targetUrl && typeof item.markdown === "string"
+      );
+      if (!found) return null;
+      return {
+        sourceUrl: String(found.url),
+        alexandriaRef: null,
+        data: { ...found, snapshotScope: "cached_excerpt" },
+      };
+    }
+  }
+
+  // 8. ECB preset
+  if (slug === "ecb") {
+    const pressReleases = (snap.pressReleases as Array<Record<string, unknown>>) ?? [];
+    const fxRates = (snap.fxRates as Record<string, number>) ?? {};
+    if (toolName === "list_ecb_press_releases") {
+      const q = strArg(args, "query").toLowerCase();
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const matches = pressReleases.filter(
+        (r) => !q || `${r.title} ${r.category ?? ""} ${r.summary ?? ""}`.toLowerCase().includes(q)
+      );
+      return {
+        sourceUrl: "https://www.ecb.europa.eu/rss/press.html",
+        alexandriaRef: null,
+        data: { query: q || null, count: Math.min(matches.length, limit), releases: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "get_ecb_fx_reference_rates") {
+      const currencyArg = strArg(args, "currency");
+      const wanted = currencyArg
+        .split(/[,\s]+/)
+        .map((c) => c.trim().toUpperCase())
+        .filter((c) => /^[A-Z]{3}$/.test(c));
+      const rates: Record<string, number> = {};
+      if (wanted.length > 0) {
+        for (const code of wanted) {
+          if (!Object.hasOwn(fxRates, code)) return null;
+          rates[code] = fxRates[code];
+        }
+      } else {
+        Object.assign(rates, fxRates);
+      }
+      return {
+        sourceUrl: "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+        alexandriaRef: null,
+        data: {
+          baseCurrency: "EUR",
+          referenceDate: snap.fxReferenceDate ?? "2026-12-14",
+          count: Object.keys(rates).length,
+          rates,
+        },
+      };
+    }
+    if (toolName === "read_ecb_release") {
+      const targetUrl = strArg(args, "url").replace(/\/$/, "");
+      const found = pressReleases.find(
+        (item) => String(item.url).replace(/\/$/, "") === targetUrl && typeof item.markdown === "string"
+      );
+      if (!found) return null;
+      return {
+        sourceUrl: String(found.url),
+        alexandriaRef: null,
+        data: { ...found, snapshotScope: "cached_excerpt" },
+      };
+    }
+  }
+
+  // 9. HKMA preset
+  if (slug === "hkma") {
+    const pressReleases = (snap.pressReleases as Array<Record<string, unknown>>) ?? [];
+    if (toolName === "list_hkma_press_releases") {
+      const q = strArg(args, "query").toLowerCase();
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const matches = pressReleases.filter(
+        (r) => !q || `${r.title} ${r.category ?? ""} ${r.summary ?? ""}`.toLowerCase().includes(q)
+      );
+      return {
+        sourceUrl: "https://www.hkma.gov.hk/eng/other-information/rss/rss_press-release.xml",
+        alexandriaRef: null,
+        data: { query: q || null, count: Math.min(matches.length, limit), releases: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "list_hkma_circulars_and_speeches") {
+      const feed = strArg(args, "feed").toLowerCase() === "insight" ? "insight" : "speeches";
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const list = (snap[feed] as Array<Record<string, unknown>>) ?? [];
+      return {
+        sourceUrl: `https://www.hkma.gov.hk/eng/other-information/rss/rss_${feed}.xml`,
+        alexandriaRef: null,
+        data: { feed, count: Math.min(list.length, limit), items: list.slice(0, limit) },
+      };
+    }
+    if (toolName === "read_hkma_release") {
+      const targetUrl = strArg(args, "url").replace(/\/$/, "");
+      const found = pressReleases.find(
+        (item) => String(item.url).replace(/\/$/, "") === targetUrl && typeof item.markdown === "string"
+      );
+      if (!found) return null;
+      return {
+        sourceUrl: String(found.url),
+        alexandriaRef: null,
+        data: { ...found, snapshotScope: "cached_excerpt" },
+      };
+    }
+  }
+
+  // 10. Lobsters preset
+  if (slug === "lobsters") {
+    const hottest = (snap.hottest as Array<Record<string, unknown>>) ?? [];
+    const newest = (snap.newest as Array<Record<string, unknown>>) ?? [];
+    const byTag = (snap.byTag as Record<string, Array<Record<string, unknown>>>) ?? {};
+    const threads = (snap.threads as Record<string, Record<string, unknown>>) ?? {};
+    if (toolName === "list_lobsters_frontpage") {
+      const feed = strArg(args, "feed").toLowerCase() === "newest" ? "newest" : "hottest";
+      const list = feed === "newest" ? newest : hottest;
+      if (list.length === 0) return null;
+      const limit = numArg(args, "limit", 5, 1, 20);
+      return {
+        sourceUrl: `https://lobste.rs/${feed}.json`,
+        alexandriaRef: null,
+        data: { feed, count: Math.min(list.length, limit), stories: list.slice(0, limit) },
+      };
+    }
+    if (toolName === "list_lobsters_by_tag") {
+      const tag = strArg(args, "tag").toLowerCase() || "ai";
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const tagged = byTag[tag] ?? hottest.filter((s) => Array.isArray(s.tags) && (s.tags as string[]).includes(tag));
+      if (!tagged || tagged.length === 0) return null;
+      return {
+        sourceUrl: `https://lobste.rs/t/${encodeURIComponent(tag)}.json`,
+        alexandriaRef: null,
+        data: { tag, count: Math.min(tagged.length, limit), stories: tagged.slice(0, limit) },
+      };
+    }
+    if (toolName === "get_lobsters_story_thread") {
+      const shortId = strArg(args, "short_id");
+      const found = threads[shortId];
+      if (!found) return null;
+      return {
+        sourceUrl: `https://lobste.rs/s/${shortId}.json`,
+        alexandriaRef: null,
+        data: found,
+      };
+    }
+  }
+
+  // 11. Federal Reserve preset
+  if (slug === "federal-reserve") {
+    const releases = (snap.releases as Array<Record<string, unknown>>) ?? [];
+    const bodies = (snap.releaseBodies as Record<string, Record<string, unknown>>) ?? {};
+    if (toolName === "list_fed_press_releases") {
+      const cat = strArg(args, "category").toLowerCase();
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const matches = releases.filter((r) => !cat || String(r.category ?? "").toLowerCase().includes(cat));
+      return {
+        sourceUrl: "https://www.federalreserve.gov/feeds/press_all.xml",
+        alexandriaRef: null,
+        data: { category: cat || null, count: Math.min(matches.length, limit), releases: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "search_fed_announcements") {
+      const q = strArg(args, "query").toLowerCase();
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const matches = releases.filter(
+        (r) => !q || `${r.title} ${r.category ?? ""} ${r.releaseId ?? ""}`.toLowerCase().includes(q)
+      );
+      return {
+        sourceUrl: "https://www.federalreserve.gov/feeds/press_all.xml",
+        alexandriaRef: null,
+        data: { query: q || null, count: Math.min(matches.length, limit), releases: matches.slice(0, limit) },
+      };
+    }
+    if (toolName === "read_fed_release") {
+      const releaseId = strArg(args, "release_id").replace(/\.htm$/i, "");
+      const found = bodies[releaseId];
+      if (!found) return null;
+      return {
+        sourceUrl: `https://www.federalreserve.gov/newsevents/pressreleases/${releaseId}.htm`,
+        alexandriaRef: null,
+        data: found,
+      };
+    }
+  }
+
+  // 12. Nasdaq Trader preset
+  if (slug === "nasdaq-trader") {
+    const halts = (snap.halts as Array<Record<string, unknown>>) ?? [];
+    const feedDateEt = typeof snap.asOfDateEt === "string" ? snap.asOfDateEt : "12/15/2026";
+    if (toolName === "list_equity_trade_halts") {
+      const market = strArg(args, "market").toLowerCase();
+      const activeOnly = args.active_only === true;
+      const limit = numArg(args, "limit", 10, 1, 25);
+      const matches = halts.filter((h) => {
+        if (market && String(h.market ?? "").trim().toLowerCase() !== market) return false;
+        if (activeOnly && h.active !== true) return false;
+        return true;
+      });
+      return {
+        sourceUrl: "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts",
+        alexandriaRef: null,
+        data: {
+          asOfUtc: snap.asOfUtc ?? null,
+          feedDateEt,
+          market: market || null,
+          activeOnly,
+          count: Math.min(matches.length, limit),
+          halts: matches.slice(0, limit),
+        },
+      };
+    }
+    if (toolName === "get_ticker_halt_status") {
+      const symbol = strArg(args, "symbol").toUpperCase();
+      if (!symbol) return null;
+      const matches = halts.filter((h) => String(h.symbol ?? "").toUpperCase() === symbol);
+      if (matches.length === 0) return null;
+      const sameDay = matches.filter((h) => String(h.haltDate ?? "") === feedDateEt);
+      return {
+        sourceUrl: "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts",
+        alexandriaRef: null,
+        data: {
+          symbol,
+          feedDateEt,
+          hasHaltRecordInFeed: true,
+          haltedOnFeedDate: sameDay.length > 0,
+          currentlyHalted: matches.some((h) => h.active === true),
+          records: matches,
+        },
+      };
+    }
+    if (toolName === "explain_halt_reason_code") {
+      const code = strArg(args, "code").toUpperCase();
+      if (!code || !Object.hasOwn(NASDAQ_HALT_REASON_CODES, code)) return null;
+      const matchingHalts = halts.filter((h) => String(h.reasonCode ?? "").toUpperCase() === code);
+      return {
+        sourceUrl: "https://www.nasdaqtrader.com/Trader.aspx?id=TradeHalts",
+        alexandriaRef: null,
+        data: {
+          code,
+          description: NASDAQ_HALT_REASON_CODES[code],
+          feedDateEt,
+          matchingHaltsInFeed: matchingHalts,
         },
       };
     }
@@ -770,6 +1094,483 @@ async function executeLiveToolViaFirecrawl(params: {
     }
   }
 
+  // 6. vLLM preset
+  if (server.slug === "vllm") {
+    if (toolName === "search_vllm_supported_models") {
+      const q = strArg(args, "query");
+      const limit = numArg(args, "limit", 8, 1, 25);
+      const target = "https://docs.vllm.ai/en/latest/models/supported_models.html";
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const models = parseVllmSupportedModels(res.rawHtml || res.markdown, q, limit);
+      return {
+        data: { query: q || null, count: models.length, models },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "search_vllm_docs") {
+      const q = strArg(args, "query");
+      const limit = numArg(args, "limit", 8, 1, 20);
+      const target = "https://docs.vllm.ai/en/latest/";
+      const mapRes = await client.mapSite(target, {
+        search: q || undefined,
+        limit: 20,
+        ignoreCache: forceFresh,
+      });
+      onCredits(mapRes.creditsUsed);
+      const qLower = q.toLowerCase();
+      const pages = mapRes.links
+        .filter((l) => isSameSiteUrl(l.url, "docs.vllm.ai") && !isAuthOrRestrictedRoute(l.url))
+        .filter((l) => !qLower || `${l.url} ${l.title ?? ""} ${l.description ?? ""}`.toLowerCase().includes(qLower))
+        .slice(0, limit);
+      return {
+        data: { query: q || null, count: pages.length, pages },
+        sourceUrl: target,
+        scrapeId: null,
+        creditsUsed: mapRes.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "get_vllm_guide") {
+      const relPath = strArg(args, "path").replace(/^\/+/, "");
+      if (!relPath || relPath.includes("..") || !/^[a-z0-9/._-]+$/i.test(relPath)) {
+        throw new Error('Argument "path" must be a safe relative path under docs.vllm.ai.');
+      }
+      const target = `https://docs.vllm.ai/${relPath}`;
+      const res = await client.scrapePage(target, { formats: ["markdown"], onlyMainContent: true, maxAge, maxPdfPages });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      return {
+        data: {
+          path: relPath,
+          title: res.title,
+          url: target,
+          markdown: res.markdown.slice(0, 4000),
+          totalChars: res.markdown.length,
+          truncated: res.markdown.length > 4000,
+        },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+  }
+
+  // 7. BIS preset
+  if (server.slug === "bis") {
+    if (toolName === "list_bis_press_releases" || toolName === "list_central_banker_speeches") {
+      const q = strArg(args, "query");
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const isSpeeches = toolName === "list_central_banker_speeches";
+      const target = isSpeeches
+        ? "https://www.bis.org/doclist/cbspeeches.rss"
+        : "https://www.bis.org/doclist/all_pressrels.rss";
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const items = parseRssItems(res.rawHtml || res.markdown, q, limit);
+      return {
+        data: isSpeeches
+          ? { query: q || null, count: items.length, speeches: items }
+          : { query: q || null, count: items.length, releases: items },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "read_bis_publication") {
+      const checked = validatePublicTargetUrl(strArg(args, "url"));
+      if (!checked.ok || !isSameSiteUrl(checked.normalizedUrl, "www.bis.org") || isAuthOrRestrictedRoute(checked.normalizedUrl)) {
+        throw new Error("Argument \"url\" must be a public non-auth https://www.bis.org/... page.");
+      }
+      const res = await client.scrapePage(checked.normalizedUrl, { formats: ["markdown"], onlyMainContent: true, maxAge, maxPdfPages });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, checked.normalizedUrl);
+      return {
+        data: {
+          url: checked.normalizedUrl,
+          title: res.title,
+          markdown: res.markdown.slice(0, 4000),
+          totalChars: res.markdown.length,
+          truncated: res.markdown.length > 4000,
+        },
+        sourceUrl: checked.normalizedUrl,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+  }
+
+  // 8. ECB preset
+  if (server.slug === "ecb") {
+    if (toolName === "list_ecb_press_releases") {
+      const q = strArg(args, "query");
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const target = "https://www.ecb.europa.eu/rss/press.html";
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const releases = parseRssItems(res.rawHtml || res.markdown, q, limit);
+      return {
+        data: { query: q || null, count: releases.length, releases },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "get_ecb_fx_reference_rates") {
+      const currency = strArg(args, "currency");
+      const target = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const parsed = parseEcbFxRates(res.rawHtml || res.markdown, currency);
+      return {
+        data: parsed,
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "read_ecb_release") {
+      const checked = validatePublicTargetUrl(strArg(args, "url"));
+      if (!checked.ok || !isSameSiteUrl(checked.normalizedUrl, "www.ecb.europa.eu") || isAuthOrRestrictedRoute(checked.normalizedUrl)) {
+        throw new Error("Argument \"url\" must be a public non-auth https://www.ecb.europa.eu/... page.");
+      }
+      const res = await client.scrapePage(checked.normalizedUrl, { formats: ["markdown"], onlyMainContent: true, maxAge, maxPdfPages });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, checked.normalizedUrl);
+      return {
+        data: {
+          url: checked.normalizedUrl,
+          title: res.title,
+          markdown: res.markdown.slice(0, 4000),
+          totalChars: res.markdown.length,
+          truncated: res.markdown.length > 4000,
+        },
+        sourceUrl: checked.normalizedUrl,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+  }
+
+  // 9. HKMA preset
+  if (server.slug === "hkma") {
+    if (toolName === "list_hkma_press_releases") {
+      const q = strArg(args, "query");
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const target = "https://www.hkma.gov.hk/eng/other-information/rss/rss_press-release.xml";
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const releases = parseRssItems(res.rawHtml || res.markdown, q, limit);
+      return {
+        data: { query: q || null, count: releases.length, releases },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "list_hkma_circulars_and_speeches") {
+      const feed = strArg(args, "feed").toLowerCase() === "insight" ? "insight" : "speeches";
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const target = `https://www.hkma.gov.hk/eng/other-information/rss/rss_${feed}.xml`;
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const items = parseRssItems(res.rawHtml || res.markdown, "", limit);
+      return {
+        data: { feed, count: items.length, items },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "read_hkma_release") {
+      const checked = validatePublicTargetUrl(strArg(args, "url"));
+      if (!checked.ok || !isSameSiteUrl(checked.normalizedUrl, "www.hkma.gov.hk") || isAuthOrRestrictedRoute(checked.normalizedUrl)) {
+        throw new Error("Argument \"url\" must be a public non-auth https://www.hkma.gov.hk/... page.");
+      }
+      const res = await client.scrapePage(checked.normalizedUrl, { formats: ["markdown"], onlyMainContent: true, maxAge, maxPdfPages });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, checked.normalizedUrl);
+      return {
+        data: {
+          url: checked.normalizedUrl,
+          title: res.title,
+          markdown: res.markdown.slice(0, 4000),
+          totalChars: res.markdown.length,
+          truncated: res.markdown.length > 4000,
+        },
+        sourceUrl: checked.normalizedUrl,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+  }
+
+  // 10. Lobsters preset
+  if (server.slug === "lobsters") {
+    if (toolName === "list_lobsters_frontpage") {
+      const feed = strArg(args, "feed").toLowerCase() === "newest" ? "newest" : "hottest";
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const target = `https://lobste.rs/${feed}.json`;
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const stories = parseLobstersStories(res.rawHtml || res.markdown, limit);
+      return {
+        data: { feed, count: stories.length, stories },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "list_lobsters_by_tag") {
+      const tag = strArg(args, "tag").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+      if (!tag) throw new Error('Valid Lobsters "tag" is required.');
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const target = `https://lobste.rs/t/${encodeURIComponent(tag)}.json`;
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const stories = parseLobstersStories(res.rawHtml || res.markdown, limit);
+      return {
+        data: { tag, count: stories.length, stories },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "get_lobsters_story_thread") {
+      const shortId = strArg(args, "short_id").replace(/[^a-z0-9]/gi, "");
+      if (!shortId) throw new Error('Valid Lobsters "short_id" is required.');
+      const target = `https://lobste.rs/s/${encodeURIComponent(shortId)}.json`;
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      return {
+        data: parseLobstersThread(res.rawHtml || res.markdown),
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+  }
+
+  // 11. Federal Reserve preset
+  if (server.slug === "federal-reserve") {
+    if (toolName === "list_fed_press_releases" || toolName === "search_fed_announcements") {
+      const filterText = toolName === "list_fed_press_releases" ? strArg(args, "category") : strArg(args, "query");
+      const limit = numArg(args, "limit", 5, 1, 20);
+      const target = "https://www.federalreserve.gov/feeds/press_all.xml";
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const rawXml = res.rawHtml || res.markdown;
+      const releases =
+        toolName === "list_fed_press_releases"
+          ? parseRssItems(rawXml, "", 200)
+              .filter((item) => {
+                const catLower = filterText.trim().toLowerCase();
+                return !catLower || (item.category ?? "").toLowerCase().includes(catLower);
+              })
+              .slice(0, limit)
+          : parseRssItems(rawXml, filterText, limit);
+      return {
+        data:
+          toolName === "list_fed_press_releases"
+            ? { category: filterText || null, count: releases.length, releases }
+            : { query: filterText || null, count: releases.length, releases },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "read_fed_release") {
+      const releaseId = strArg(args, "release_id").replace(/\.htm$/i, "").replace(/[^a-z0-9_-]/gi, "");
+      if (!releaseId) throw new Error('Valid "release_id" is required (e.g. monetary20261209a).');
+      const target = `https://www.federalreserve.gov/newsevents/pressreleases/${releaseId}.htm`;
+      const res = await client.scrapePage(target, { formats: ["markdown"], onlyMainContent: true, maxAge, maxPdfPages });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      return {
+        data: {
+          releaseId,
+          url: target,
+          title: res.title,
+          markdown: res.markdown.slice(0, 4000),
+          totalChars: res.markdown.length,
+          truncated: res.markdown.length > 4000,
+        },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+  }
+
+  // 12. Nasdaq Trader preset
+  if (server.slug === "nasdaq-trader") {
+    const target = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts";
+    if (toolName === "list_equity_trade_halts") {
+      const market = strArg(args, "market");
+      const activeOnly = args.active_only === true;
+      const limit = numArg(args, "limit", 10, 1, 25);
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const halts = parseNasdaqTradeHalts(res.rawHtml || res.markdown, market, activeOnly, limit);
+      return {
+        data: { market: market || null, activeOnly, count: halts.length, halts },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "get_ticker_halt_status") {
+      const symbol = strArg(args, "symbol").toUpperCase().replace(/[^A-Z0-9.-]/g, "");
+      if (!symbol) throw new Error('Valid equity ticker "symbol" is required.');
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const rawXml = res.rawHtml || res.markdown;
+      const allHalts = parseNasdaqTradeHalts(rawXml, "", false);
+      const matches = allHalts.filter((h) => h.symbol.toUpperCase() === symbol);
+      const pubDateMatch = rawXml.match(/<pubDate>([^<]+)<\/pubDate>/i)?.[1]?.trim() ?? "";
+      const parsedPubMs = pubDateMatch ? Date.parse(pubDateMatch) : Number.NaN;
+      const feedDateEt = Number.isNaN(parsedPubMs)
+        ? null
+        : new Intl.DateTimeFormat("en-US", {
+            timeZone: "America/New_York",
+            month: "2-digit",
+            day: "2-digit",
+            year: "numeric",
+          }).format(new Date(parsedPubMs));
+      const sameDay = feedDateEt ? matches.filter((h) => h.haltDate === feedDateEt) : [];
+      return {
+        data: {
+          symbol,
+          feedDateEt,
+          hasHaltRecordInFeed: matches.length > 0,
+          haltedOnFeedDate: feedDateEt ? sameDay.length > 0 : null,
+          currentlyHalted: matches.some((h) => h.active === true),
+          records: matches,
+        },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+    if (toolName === "explain_halt_reason_code") {
+      const code = strArg(args, "code").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!code) throw new Error('Valid halt reason "code" is required.');
+      const res = await client.scrapePage(target, {
+        formats: ["rawHtml", "markdown"],
+        onlyMainContent: false,
+        maxAge,
+        maxPdfPages,
+      });
+      onCredits(res.creditsUsed);
+      assertPublicLiveScrape(res, target);
+      const rawXml = res.rawHtml || res.markdown;
+      const allHalts = parseNasdaqTradeHalts(rawXml, "", false);
+      const matches = allHalts.filter((h) => h.reasonCode.toUpperCase() === code);
+      return {
+        data: {
+          code,
+          description: NASDAQ_HALT_REASON_CODES[code] ?? "Exchange-reported equity trading halt",
+          matchingHaltsInFeed: matches,
+        },
+        sourceUrl: target,
+        scrapeId: res.scrapeId,
+        creditsUsed: res.creditsUsed,
+        alexandriaRef: null,
+      };
+    }
+  }
+
   // Generic compiled custom-site tools
   if (toolName.startsWith("read_") && toolName.endsWith("_page")) {
     const requestedUrl = strArg(args, "url") || server.targetUrl;
@@ -1053,6 +1854,7 @@ export interface JsonRpcMessage {
 
 export async function handleSingleMcpJsonRpc(params: {
   server: CompiledServer;
+  toolServerByToolName?: Map<string, CompiledServer>;
   body: JsonRpcMessage;
   env: WorkerEnv;
   headers: Headers;
@@ -1164,8 +1966,9 @@ export async function handleSingleMcpJsonRpc(params: {
     }
 
     try {
+      const targetServer = params.toolServerByToolName?.get(toolName) ?? server;
       const executed = await executeToolCall({
-        server,
+        server: targetServer,
         toolName,
         args: toolArgs,
         env: params.env,
@@ -1223,6 +2026,7 @@ export async function handleSingleMcpJsonRpc(params: {
 
 export async function handleMcpJsonRpc(params: {
   server: CompiledServer;
+  toolServerByToolName?: Map<string, CompiledServer>;
   body: unknown;
   env: WorkerEnv;
   headers: Headers;

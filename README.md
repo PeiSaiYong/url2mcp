@@ -84,17 +84,25 @@ Your compiled MCP endpoints, cached snapshots, budget caps, and drift webhooks b
 
 ---
 
-## 5 Included Starter Presets (0 Credits to Test)
+## 12 Included Primary-Source Presets Across 4 Categories (0 Credits to Test)
 
-Every fresh install automatically seeds 5 pre-verified starter presets (15 read-only MCP tools total) so you can test MCP clients immediately before spending a single Firecrawl credit:
+Every fresh install automatically seeds 12 pre-verified primary-source presets (36 read-only MCP tools total) grouped into 4 categories so you can test MCP clients immediately before spending a single Firecrawl credit.
+You can connect any individual preset (`/mcp/<slug>`), an entire category bundle (`/mcp/llms`, `/mcp/fintech`, `/mcp/tech-news`, `/mcp/markets`), or all 12 presets at once via `/mcp/hub`:
 
-| Starter Slug | Source Website | MCP Path | Included Tools |
-| :--- | :--- | :--- | :--- |
-| `ycombinator` | `https://www.ycombinator.com/companies` | `/mcp/ycombinator` | `search_yc_companies`, `get_yc_company_profile`, `list_yc_company_jobs` |
-| `ollama` | `https://ollama.com/library` | `/mcp/ollama` | `search_ollama_models`, `get_ollama_model_spec`, `list_ollama_quantization_tags` |
-| `astral` | `https://docs.astral.sh` | `/mcp/astral` | `lookup_uv_cli_command`, `search_astral_docs`, `get_astral_guide` |
-| `arena` | `https://arena.ai/leaderboard` | `/mcp/arena` | `get_arena_leaderboard`, `compare_arena_models`, `list_arena_new_releases` |
-| `federal-register` | `https://www.federalregister.gov` | `/mcp/federal-register` | `search_federal_documents`, `get_federal_document_detail`, `list_open_comment_rules` (**auto-bound to 5 native Alexandria contracts**) |
+| Category | Starter Slug | Source Website | MCP Path | Included Tools |
+| :--- | :--- | :--- | :--- | :--- |
+| LLMs | `arena` | `https://arena.ai/leaderboard` | `/mcp/arena` | `get_arena_leaderboard`, `compare_arena_models`, `list_arena_new_releases` |
+| LLMs | `ollama` | `https://ollama.com/library` | `/mcp/ollama` | `search_ollama_models`, `get_ollama_model_spec`, `list_ollama_quantization_tags` |
+| LLMs | `vllm` | `https://docs.vllm.ai` | `/mcp/vllm` | `search_vllm_supported_models`, `search_vllm_docs`, `get_vllm_guide` |
+| Fintech | `bis` | `https://www.bis.org/press/pressrels.htm` | `/mcp/bis` | `list_bis_press_releases`, `list_central_banker_speeches`, `read_bis_publication` |
+| Fintech | `ecb` | `https://www.ecb.europa.eu/press/html/index.en.html` | `/mcp/ecb` | `list_ecb_press_releases`, `get_ecb_fx_reference_rates`, `read_ecb_release` |
+| Fintech | `hkma` | `https://www.hkma.gov.hk/eng/news-and-media/press-releases/` | `/mcp/hkma` | `list_hkma_press_releases`, `list_hkma_circulars_and_speeches`, `read_hkma_release` |
+| AI & Tech News | `lobsters` | `https://lobste.rs` | `/mcp/lobsters` | `list_lobsters_frontpage`, `list_lobsters_by_tag`, `get_lobsters_story_thread` |
+| AI & Tech News | `ycombinator` | `https://www.ycombinator.com/companies` | `/mcp/ycombinator` | `search_yc_companies`, `get_yc_company_profile`, `list_yc_company_jobs` |
+| AI & Tech News | `astral` | `https://docs.astral.sh` | `/mcp/astral` | `lookup_uv_cli_command`, `search_astral_docs`, `get_astral_guide` |
+| Global Markets | `federal-reserve` | `https://www.federalreserve.gov/newsevents/pressreleases.htm` | `/mcp/federal-reserve` | `list_fed_press_releases`, `search_fed_announcements`, `read_fed_release` |
+| Global Markets | `nasdaq-trader` | `https://www.nasdaqtrader.com/Trader.aspx?id=TradeHalts` | `/mcp/nasdaq-trader` | `list_equity_trade_halts`, `get_ticker_halt_status`, `explain_halt_reason_code` |
+| Global Markets | `federal-register` | `https://www.federalregister.gov` | `/mcp/federal-register` | `search_federal_documents`, `get_federal_document_detail`, `list_open_comment_rules` (**auto-bound to 5 native Alexandria contracts**) |
 
 ---
 

@@ -17,6 +17,7 @@ export interface FirecrawlMapResult {
 
 export interface FirecrawlScrapeResult {
   markdown: string;
+  rawHtml: string;
   links: string[];
   statusCode: number;
   scrapeId: string | null;
@@ -155,6 +156,7 @@ export class FirecrawlClient {
     const res = await this.requestJson<{
       data?: {
         markdown?: string;
+        rawHtml?: string;
         links?: string[];
         metadata?: {
           statusCode?: number;
@@ -171,6 +173,7 @@ export class FirecrawlClient {
         }>;
       };
       markdown?: string;
+      rawHtml?: string;
       links?: string[];
       metadata?: {
         statusCode?: number;
@@ -188,7 +191,7 @@ export class FirecrawlClient {
     }>("/scrape", "POST", reqBody);
 
     const payload = res.data ?? res;
-    if (!payload.metadata && typeof payload.markdown !== "string") {
+    if (!payload.metadata && typeof payload.markdown !== "string" && typeof payload.rawHtml !== "string") {
       throw new FirecrawlApiError("Firecrawl /v2/scrape response missing expected content/metadata.", 502);
     }
     const meta = payload.metadata ?? {};
@@ -208,6 +211,7 @@ export class FirecrawlClient {
 
     return {
       markdown: payload.markdown ?? "",
+      rawHtml: payload.rawHtml ?? "",
       links: payload.links ?? [],
       statusCode: meta.statusCode ?? 200,
       scrapeId: meta.scrapeId ?? null,
@@ -609,4 +613,381 @@ export function parseFederalRegisterResponse(markdownOrJson: string): Record<str
       totalChars: stripped.length,
     };
   }
+}
+
+function decodeXmlEntities(input: string): string {
+  return input
+    .replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/i, "$1")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;|&#x27;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeUrlSlashes(url: string): string {
+  return url.trim().replace(/^(https?:\/\/[^/]+)\/{2,}/i, "$1/");
+}
+
+export function parseVllmSupportedModels(
+  rawOrMd: string,
+  query: string,
+  limit = 10
+): Array<{ architecture: string; models: string; exampleRepo: string }> {
+  const results: Array<{ architecture: string; models: string; exampleRepo: string }> = [];
+  const seen = new Set<string>();
+  const qLower = query.trim().toLowerCase();
+
+  // 1. Parse HTML <tr> rows first (preserves complete supported_models.html table)
+  for (const rowMatch of rawOrMd.matchAll(/<tr[\s\S]*?<\/tr>/gi)) {
+    const cells = [...rowMatch[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) =>
+      decodeXmlEntities(m[1])
+    );
+    if (cells.length >= 2) {
+      const architecture = cells[0];
+      const models = cells[1];
+      const exampleRepo = cells[2] ?? "";
+      if (!architecture || /^architecture$/i.test(architecture)) continue;
+      const key = `${architecture}|${models}`;
+      if (seen.has(key)) continue;
+      if (!qLower || `${architecture} ${models} ${exampleRepo}`.toLowerCase().includes(qLower)) {
+        seen.add(key);
+        results.push({ architecture, models, exampleRepo });
+      }
+    }
+  }
+
+  // 2. Fallback to Markdown pipe table rows if rawHtml was not provided
+  if (results.length === 0) {
+    for (const line of rawOrMd.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("|") || /^\|[\s:-]+\|/.test(trimmed)) continue;
+      const cells = trimmed
+        .split("|")
+        .slice(1, -1)
+        .map((c) => c.replace(/`/g, "").trim());
+      if (cells.length >= 2) {
+        const architecture = cells[0];
+        const models = cells[1];
+        const exampleRepo = cells[2] ?? "";
+        if (!architecture || /^architecture$/i.test(architecture)) continue;
+        const key = `${architecture}|${models}`;
+        if (seen.has(key)) continue;
+        if (!qLower || `${architecture} ${models} ${exampleRepo}`.toLowerCase().includes(qLower)) {
+          seen.add(key);
+          results.push({ architecture, models, exampleRepo });
+        }
+      }
+    }
+  }
+
+  return results.slice(0, limit);
+}
+
+export interface ParsedRssItem {
+  title: string;
+  url: string;
+  publishedAt: string | null;
+  category: string | null;
+  summary: string | null;
+}
+
+export function parseRssItems(xmlOrMd: string, query: string, limit = 8): ParsedRssItem[] {
+  if (!/<(?:rss|rdf:RDF|feed|channel)\b/i.test(xmlOrMd) || !/<\/(?:rss|rdf:RDF|feed|channel)>/i.test(xmlOrMd)) {
+    throw new Error("Upstream feed response did not contain complete RSS/Atom XML.");
+  }
+  const items: ParsedRssItem[] = [];
+  const qLower = query.trim().toLowerCase();
+
+  for (const itemMatch of xmlOrMd.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+    const block = itemMatch[1];
+    const titleRaw = block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? "";
+    const linkRaw = block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] ?? "";
+    const dateRaw =
+      block.match(/<dc:date>([\s\S]*?)<\/dc:date>/i)?.[1] ??
+      block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] ??
+      "";
+    const catRaw = block.match(/<category>([\s\S]*?)<\/category>/i)?.[1] ?? "";
+    const descRaw = block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] ?? "";
+
+    const title = decodeXmlEntities(titleRaw);
+    const url = normalizeUrlSlashes(decodeXmlEntities(linkRaw));
+    if (!title || !url) continue;
+
+    const publishedAt = decodeXmlEntities(dateRaw) || null;
+    const category = decodeXmlEntities(catRaw) || null;
+    const summary = decodeXmlEntities(descRaw).slice(0, 320) || null;
+
+    if (
+      qLower &&
+      !`${title} ${category ?? ""} ${summary ?? ""} ${url}`.toLowerCase().includes(qLower)
+    ) {
+      continue;
+    }
+
+    items.push({ title, url, publishedAt, category, summary });
+    if (items.length >= limit) break;
+  }
+
+  return items;
+}
+
+export function parseEcbFxRates(
+  xmlOrMd: string,
+  currencyFilter = ""
+): {
+  baseCurrency: string;
+  referenceDate: string | null;
+  count: number;
+  rates: Record<string, number>;
+} {
+  if (!/<\/Cube>/i.test(xmlOrMd)) {
+    throw new Error("Upstream ECB FX response was truncated or missing closing XML tags.");
+  }
+  const dateMatch = xmlOrMd.match(/time=['"](\d{4}-\d{2}-\d{2})['"]/i);
+  const allRates: Record<string, number> = {};
+  for (const m of xmlOrMd.matchAll(/currency=['"]([A-Z]{3})['"]\s+rate=['"]([0-9.]+)['"]/gi)) {
+    const code = m[1].toUpperCase();
+    const rate = Number(m[2]);
+    if (Number.isFinite(rate)) {
+      allRates[code] = rate;
+    }
+  }
+  if (Object.keys(allRates).length === 0) {
+    throw new Error("Upstream ECB FX response did not contain valid exchange-rate XML entries.");
+  }
+
+  const wanted = currencyFilter
+    .split(/[,\s]+/)
+    .map((c) => c.trim().toUpperCase())
+    .filter((c) => /^[A-Z]{3}$/.test(c));
+
+  const filtered: Record<string, number> = {};
+  if (wanted.length > 0) {
+    for (const code of wanted) {
+      if (!Object.hasOwn(allRates, code)) {
+        throw new Error(`Currency "${code}" is not published in ECB reference rates.`);
+      }
+      filtered[code] = allRates[code];
+    }
+  } else {
+    Object.assign(filtered, allRates);
+  }
+
+  return {
+    baseCurrency: "EUR",
+    referenceDate: dateMatch?.[1] ?? null,
+    count: Object.keys(filtered).length,
+    rates: filtered,
+  };
+}
+
+function extractJsonPayload(rawOrMd: string): string {
+  const trimmed = rawOrMd.trim();
+  // Always prefer direct raw JSON first so <pre> or ``` inside string values (e.g. Lobsters comments) never corrupt parsing.
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      JSON.parse(trimmed);
+      return trimmed;
+    } catch {
+      // Fall through to wrapper extraction
+    }
+  }
+  if (trimmed.startsWith("```")) {
+    const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)```\s*$/i);
+    if (fenced) return fenced[1].trim();
+  }
+  if (trimmed.startsWith("<")) {
+    const bodyPre = trimmed.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
+    if (bodyPre) {
+      return bodyPre[1]
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .trim();
+    }
+  }
+  return trimmed;
+}
+
+export function parseLobstersStories(
+  rawOrMd: string,
+  limit = 10
+): Array<{
+  shortId: string;
+  title: string;
+  sourceUrl: string;
+  commentsUrl: string;
+  score: number;
+  commentCount: number;
+  tags: string[];
+  createdAt: string | null;
+}> {
+  const text = extractJsonPayload(rawOrMd);
+  const parsed = JSON.parse(text) as unknown;
+  if (!Array.isArray(parsed)) {
+    throw new Error("Upstream Lobsters feed did not return a JSON story array.");
+  }
+  const validated: Array<Record<string, unknown>> = [];
+  for (const rawItem of parsed) {
+    if (
+      !rawItem ||
+      typeof rawItem !== "object" ||
+      typeof (rawItem as Record<string, unknown>).short_id !== "string" ||
+      !(rawItem as Record<string, unknown>).short_id ||
+      typeof (rawItem as Record<string, unknown>).title !== "string" ||
+      !(rawItem as Record<string, unknown>).title
+    ) {
+      throw new Error("Upstream Lobsters feed returned malformed story entries.");
+    }
+    validated.push(rawItem as Record<string, unknown>);
+  }
+  return validated.slice(0, limit).map((s) => ({
+    shortId: String(s.short_id),
+    title: String(s.title),
+    sourceUrl: String(s.url || s.comments_url || ""),
+    commentsUrl: String(s.comments_url ?? ""),
+    score: Number(s.score ?? 0),
+    commentCount: Number(s.comment_count ?? 0),
+    tags: Array.isArray(s.tags) ? s.tags.map((t) => String(t)) : [],
+    createdAt: typeof s.created_at === "string" ? s.created_at : null,
+  }));
+}
+
+export function parseLobstersThread(rawOrMd: string): Record<string, unknown> {
+  const text = extractJsonPayload(rawOrMd);
+  const parsed = JSON.parse(text) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !parsed.short_id) {
+    throw new Error("Upstream Lobsters thread did not return a valid story JSON object.");
+  }
+  const rawComments = Array.isArray(parsed.comments)
+    ? (parsed.comments as Array<Record<string, unknown>>)
+    : [];
+  return {
+    shortId: String(parsed.short_id ?? ""),
+    title: String(parsed.title ?? ""),
+    sourceUrl: String(parsed.url || parsed.comments_url || ""),
+    commentsUrl: String(parsed.comments_url ?? ""),
+    score: Number(parsed.score ?? 0),
+    commentCount: Number(parsed.comment_count ?? rawComments.length),
+    tags: Array.isArray(parsed.tags) ? parsed.tags.map((t) => String(t)) : [],
+    createdAt: typeof parsed.created_at === "string" ? parsed.created_at : null,
+    topComments: rawComments.slice(0, 6).map((c) => ({
+      author: String(c.commenting_user ?? "unknown"),
+      score: Number(c.score ?? 0),
+      excerpt: String(c.comment_plain ?? "").replace(/\s+/g, " ").trim().slice(0, 320),
+    })),
+  };
+}
+
+export const NASDAQ_HALT_REASON_CODES: Record<string, string> = {
+  LUDP: "Volatility Trading Pause (Limit Up-Limit Down single-stock pause)",
+  LUDS: "Volatility Trading Pause - Straddle State",
+  M: "Volatility Trading Pause (NYSE / Non-Nasdaq Limit Up-Limit Down pause)",
+  M1: "Corporate Action / Exchange Market-Wide or Security-Specific Halt",
+  M2: "Quotation Only / Regulatory Market Event",
+  T1: "Halt - News Pending",
+  T2: "Halt - News Released",
+  T5: "Single Stock Trading Pause in Effect",
+  T6: "Halt - Extraordinary Market Activity",
+  T12: "Halt - Additional Information Requested by Exchange",
+  H4: "Halt - Non-Compliance with Listing Requirements",
+  H9: "Halt - Not Current in Periodic SEC Filings",
+  H10: "Halt - SEC Trading Suspension",
+  IPO1: "IPO Issue Not Yet Trading",
+  O1: "Operations Halt - Contact Market Operations",
+  C11: "Trade Halt Concluded by Other Regulatory Authority",
+};
+
+export interface ParsedEquityHalt {
+  symbol: string;
+  issueName: string;
+  market: string;
+  reasonCode: string;
+  reasonDescription: string;
+  haltDate: string;
+  haltTimeEt: string;
+  resumptionTradeTimeEt: string | null;
+  active: boolean;
+}
+
+export function parseNasdaqTradeHalts(
+  xmlOrMd: string,
+  marketFilter = "",
+  activeOnly = false,
+  limit?: number
+): ParsedEquityHalt[] {
+  if (
+    !/<rss\b/i.test(xmlOrMd) ||
+    !/<\/rss>/i.test(xmlOrMd) ||
+    !/<channel\b/i.test(xmlOrMd) ||
+    !/<\/channel>/i.test(xmlOrMd)
+  ) {
+    throw new Error("Upstream Nasdaq Trader response did not contain complete trade-halts RSS XML.");
+  }
+  const pubRaw = xmlOrMd.match(/<pubDate>([^<]+)<\/pubDate>/i)?.[1]?.trim() ?? "";
+  const parsedPub = pubRaw ? new Date(pubRaw) : null;
+  const refDate = parsedPub && !Number.isNaN(parsedPub.getTime()) ? parsedPub : new Date();
+  const refDateEt = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+  }).format(refDate);
+  const refTimeEt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/New_York",
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(refDate);
+
+  const halts: ParsedEquityHalt[] = [];
+  const mLower = marketFilter.trim().toLowerCase();
+
+  for (const itemMatch of xmlOrMd.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+    const block = itemMatch[1];
+    const readTag = (tag: string) =>
+      decodeXmlEntities(block.match(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i"))?.[1] ?? "");
+
+    const symbol = readTag("ndaq:IssueSymbol") || readTag("title");
+    if (!symbol) continue;
+    const issueName = readTag("ndaq:IssueName");
+    const market = readTag("ndaq:Market");
+    const reasonCode = readTag("ndaq:ReasonCode").toUpperCase();
+    const haltDate = readTag("ndaq:HaltDate");
+    const haltTimeEt = readTag("ndaq:HaltTime");
+    const resumptionRaw = readTag("ndaq:ResumptionTradeTime");
+    const resumptionTradeTimeEt = resumptionRaw || null;
+    const active = !resumptionTradeTimeEt
+      ? true
+      : haltDate === refDateEt
+        ? resumptionTradeTimeEt.slice(0, 8) > refTimeEt
+        : false;
+
+    if (mLower && market.trim().toLowerCase() !== mLower) continue;
+    if (activeOnly && !active) continue;
+
+    halts.push({
+      symbol,
+      issueName,
+      market,
+      reasonCode,
+      reasonDescription:
+        NASDAQ_HALT_REASON_CODES[reasonCode] ?? "Exchange-reported equity trading halt",
+      haltDate,
+      haltTimeEt,
+      resumptionTradeTimeEt,
+      active,
+    });
+    if (limit !== undefined && halts.length >= limit) break;
+  }
+
+  return halts;
 }
