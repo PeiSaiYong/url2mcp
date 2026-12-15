@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>URL2MCP - Compile Any Public Site Into a Verified Remote MCP</title>
+    <meta
+      name="description"
+      content="Compile any public HTTPS website into a verified Streamable HTTP Remote MCP server, AXI CLI, and Firecrawl Team Skill."
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a href="/" class="brand" aria-label="URL2MCP Home">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">URL2MCP</span>
+        </a>
+
+        <nav class="topnav" aria-label="Primary">
+          <a href="#playground">Presets</a>
+          <a href="#export-deck">Connect</a>
+          <a href="#telemetry-deck">Telemetry</a>
+          <span class="meta-tag" id="header-status-tag">5 PRESETS READY</span>
+          <button type="button" class="btn-secondary btn-sm" id="toggle-key-btn" aria-expanded="false">
+            Firecrawl Key
+          </button>
+        </nav>
+      </div>
+
+      <div class="key-drawer hidden" id="key-drawer">
+        <div class="container key-drawer-inner">
+          <div class="field-group key-field">
+            <label for="byok-key-input">Bring Your Own Firecrawl API Key (kept in memory only, never stored)</label>
+            <div class="key-input-row">
+              <input
+                id="byok-key-input"
+                type="password"
+                autocomplete="off"
+                placeholder="fc-..."
+                aria-describedby="byok-helper"
+              />
+              <button type="button" class="btn-secondary btn-sm" id="clear-key-btn">Clear</button>
+            </div>
+            <p class="field-helper" id="byok-helper">
+              Required only for compiling brand-new URLs or forcing uncached live fetches. All 5 presets run immediately with zero key.
+            </p>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" id="playground">
+        <div class="container hero-grid">
+          <div class="hero-left">
+            <p class="eyebrow">FIRECRAWL V2 + ALEXANDRIA COMPILER</p>
+            <h1>Compile any public site into a verified Remote MCP.</h1>
+            <p class="hero-sub">
+              Paste any public HTTPS URL. Firecrawl maps routes, binds Alexandria contracts, smoke-tests tools, and deploys Streamable HTTP.
+            </p>
+
+            <form class="compile-form" id="compile-form" novalidate>
+              <div class="field-group">
+                <label for="target-url-input">Public HTTPS website URL</label>
+                <div class="compile-row">
+                  <input
+                    id="target-url-input"
+                    name="url"
+                    type="url"
+                    required
+                    placeholder="https://docs.astral.sh"
+                    aria-describedby="compile-helper"
+                  />
+                  <button type="submit" class="btn-primary" id="compile-submit-btn">Compile MCP</button>
+                </div>
+                <p class="field-helper" id="compile-helper">
+                  Read-only public routes only. Login walls, private IPs, and CAPTCHAs are automatically skipped or halted cleanly.
+                </p>
+                <div class="compile-options">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="opt-interact" />
+                    <span>Smoke-test in cloud browser (/interact)</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="opt-monitor" />
+                    <span>Arm 12h DOM-drift monitor</span>
+                  </label>
+                </div>
+                <div class="inline-alert hidden" id="compile-alert" role="alert"></div>
+              </div>
+            </form>
+
+            <div class="preset-block">
+              <div class="preset-header">
+                <span class="preset-label">Verified Presets (0 credits to test)</span>
+                <span class="meta-tag" id="preset-count-tag">5 SERVERS</span>
+              </div>
+              <div class="preset-grid" id="preset-list" role="tablist" aria-label="Compiled MCP Servers"></div>
+            </div>
+          </div>
+
+          <div class="hero-right">
+            <div class="panel console-panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title" id="active-server-title">Loading verified preset...</h2>
+                  <p class="panel-sub" id="active-server-url">https://...</p>
+                </div>
+                <div class="tag-cluster" id="active-server-tags"></div>
+              </div>
+
+              <div class="stages-grid" id="verification-stages" aria-label="Compilation verification stages"></div>
+
+              <div class="divider"></div>
+
+              <div class="playground-section">
+                <div class="section-row">
+                  <h3 class="subhead">Live MCP Tool Playground</h3>
+                  <span class="meta-tag" id="mcp-endpoint-tag">/mcp/...</span>
+                </div>
+
+                <div class="tool-selector" id="tool-selector" role="tablist" aria-label="MCP Tools"></div>
+
+                <form class="tool-form" id="tool-call-form">
+                  <div class="tool-args-grid" id="tool-args-container"></div>
+                  <div class="tool-actions">
+                    <button type="submit" class="btn-primary btn-sm" id="run-tool-btn">Run tools/call</button>
+                    <label class="checkbox-label">
+                      <input type="checkbox" id="opt-fresh" />
+                      <span>Force live Firecrawl fetch (uses key)</span>
+                    </label>
+                  </div>
+                </form>
+
+                <div class="receipt-strip hidden" id="call-receipt-strip"></div>
+
+                <div class="output-frame">
+                  <div class="output-bar">
+                    <span class="mono-label">JSON-RPC 2.0 RESPONSE</span>
+                    <button type="button" class="btn-ghost btn-xs" id="copy-output-btn">Copy JSON</button>
+                  </div>
+                  <pre class="code-output" id="tool-output">Select a tool and click Run tools/call to inspect live MCP output.</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="deck-section" id="export-deck">
+        <div class="container">
+          <div class="deck-head">
+            <h2>Connect in 10 seconds</h2>
+            <p class="deck-sub">
+              Every compiled site publishes a Streamable HTTP MCP URL, an AXI TOON CLI command, and a Firecrawl Team Skill with native Alexandria bindings when matched.
+            </p>
+          </div>
+
+          <div class="panel export-panel">
+            <div class="export-tabs" id="export-tabs" role="tablist" aria-label="Integration format">
+              <button type="button" class="tab-btn active" data-tab="claude" role="tab" aria-selected="true">Claude Code</button>
+              <button type="button" class="tab-btn" data-tab="cursor" role="tab" aria-selected="false">Cursor mcp.json</button>
+              <button type="button" class="tab-btn" data-tab="antigravity" role="tab" aria-selected="false">Antigravity</button>
+              <button type="button" class="tab-btn" data-tab="cli" role="tab" aria-selected="false">AXI CLI (TOON)</button>
+              <button type="button" class="tab-btn" data-tab="skill" role="tab" aria-selected="false">Firecrawl SKILL.md</button>
+            </div>
+            <div class="export-body">
+              <div class="output-bar">
+                <span class="mono-label" id="export-caption">CLAUDE CODE STREAMABLE HTTP</span>
+                <button type="button" class="btn-secondary btn-xs" id="copy-export-btn">Copy Snippet</button>
+              </div>
+              <pre class="code-output export-code" id="export-code"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="deck-section telemetry-section" id="telemetry-deck">
+        <div class="container">
+          <p class="eyebrow">PRODUCTION SEAMS &amp; CREDIT RECEIPTS</p>
+          <div class="deck-head">
+            <h2>Live spend and drift-heal telemetry</h2>
+            <p class="deck-sub">
+              Credits are grouped by trigger source in D1. Drift webhooks archive raw payloads at $0 and defer cleanly to queued status when hosted budget is paused.
+            </p>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="panel stat-card">
+              <span class="mono-label">HOSTED DAILY BUDGET</span>
+              <div class="stat-value" id="stat-budget">-</div>
+              <p class="stat-note" id="stat-budget-note">Loading live D1 credit ledger...</p>
+            </div>
+            <div class="panel stat-card">
+              <span class="mono-label">SPEND BY TRIGGER SOURCE</span>
+              <div class="stat-list" id="stat-triggers"></div>
+            </div>
+            <div class="panel stat-card">
+              <span class="mono-label">SELF-HEAL DRIFT QUEUE</span>
+              <div class="stat-list" id="stat-queue"></div>
+              <div class="stat-actions">
+                <button type="button" class="btn-secondary btn-xs" id="test-drift-btn">
+                  Test Drift Webhook on Active Server
+                </button>
+              </div>
+              <p class="stat-note" id="drift-test-note"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <p class="footer-copy">
+          URL2MCP - Built on Cloudflare Workers, D1, and Firecrawl v2 + Alexandria. Read-only public web extraction only.
+        </p>
+        <p class="footer-copy">
+          Disclosure: Firecrawl Ambassador / Affiliate links may provide credits or commission when signing up at
+          <a href="https://www.firecrawl.dev" target="_blank" rel="noopener noreferrer">firecrawl.dev</a>.
+        </p>
+      </div>
+    </footer>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

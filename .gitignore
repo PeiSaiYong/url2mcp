@@ -1,0 +1,12 @@
+# Never commit secrets or local state
+node_modules/
+.wrangler/
+.dev.vars
+.env
+.env.*
+*.key
+wrangler.local.jsonc
+checkpoint.md
+dist/
+*.log
+.DS_Store

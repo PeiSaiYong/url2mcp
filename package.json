@@ -1,0 +1,39 @@
+{
+  "name": "url2mcp",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/PeiSaiYong/url2mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PeiSaiYong/url2mcp.git"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "description": "Compile any public website into a verified Streamable HTTP Remote MCP server, AXI CLI, and Firecrawl Team Skill.",
+  "bin": {
+    "url2mcp": "./bin/url2mcp.mjs"
+  },
+  "scripts": {
+    "dev": "wrangler dev --local --port 8788",
+    "db:migrate:local": "wrangler d1 migrations apply url2mcp-db --local --force",
+    "db:migrate:remote": "wrangler d1 migrations apply url2mcp-db --remote",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "skill:sync": "node bin/url2mcp.mjs skill-doc --write",
+    "skill:check": "node bin/url2mcp.mjs skill-doc --check",
+    "test": "vitest run && npm run skill:check && npm run typecheck"
+  },
+  "dependencies": {
+    "@toon-format/toon": "^4.4.0",
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260401.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0",
+    "wrangler": "^4.173.1"
+  }
+}
