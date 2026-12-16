@@ -149,8 +149,7 @@ export class FirecrawlClient {
       reqBody.maxAge = options.maxAge;
     }
     if (options.maxPdfPages !== undefined) {
-      reqBody.parsers = ["pdf"];
-      reqBody.pdfOptions = { maxPages: options.maxPdfPages };
+      reqBody.parsers = [{ type: "pdf", maxPages: options.maxPdfPages }];
     }
 
     const res = await this.requestJson<{
