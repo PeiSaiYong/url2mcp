@@ -84,6 +84,25 @@ function normalizeArgsBySchema(
   return out;
 }
 
+export function previewPublicPage(markdown: string) {
+  const limit = 4000;
+  let start = 0;
+  // Some command manuals put thousands of characters of linked navigation
+  // before the standard NAME and SYNOPSIS sections. Keep the same output cap.
+  if (markdown.length > limit) {
+    const manual = /^#{1,6}[ \t]+NAME[ \t]*\r?$[\s\S]{0,1000}?^#{1,6}[ \t]+SYNOPSIS[ \t]*\r?$/im.exec(markdown);
+    if (manual) {
+      const prefix = markdown.slice(0, Math.min(manual.index, limit));
+      if ((prefix.match(/\]\(/g)?.length ?? 0) >= 10) start = manual.index;
+    }
+  }
+  return {
+    markdown: markdown.slice(start, start + limit),
+    totalChars: markdown.length,
+    truncated: markdown.length > limit,
+  };
+}
+
 function stableArgsKey(args: Record<string, unknown>): string {
   const clean: Record<string, unknown> = {};
   for (const key of Object.keys(args).sort()) {
@@ -1594,9 +1613,7 @@ async function executeLiveToolViaFirecrawl(params: {
       data: {
         url: checked.normalizedUrl,
         title: res.title,
-        markdown: res.markdown.slice(0, 4000),
-        totalChars: res.markdown.length,
-        truncated: res.markdown.length > 4000,
+        ...previewPublicPage(res.markdown),
       },
       sourceUrl: checked.normalizedUrl,
       scrapeId: res.scrapeId,
