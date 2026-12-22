@@ -154,11 +154,15 @@ function track(name, params = {}) {
       window.dataLayer.push(arguments);
     };
   }
-  const out = { app_name: APP_NAME, project_slug: 'url2mcp' };
+  const out = {
+    app_name: APP_NAME,
+    project_slug: 'url2mcp',
+    ...(isDebugVerify() ? { debug_mode: true } : {}),
+  };
   for (const [k, v] of Object.entries(params)) {
     if (v === undefined || v === null || v === '') continue;
     out[k] = typeof v === 'string'
-      ? sanitizeText(v, k === 'destination_url' || k === 'page_location' || k === 'page_referrer' ? 120 : 80)
+      ? sanitizeText(v, k === 'page_location' ? 260 : (k === 'destination_url' || k === 'page_referrer' ? 120 : 80))
       : v;
   }
   window.gtag('event', name, out);
@@ -190,6 +194,12 @@ export function initUrl2McpAnalytics() {
     return;
   }
 
+  const initialLoc = safePageLocation();
+  const initialPath = currentSafeRoute();
+  const initialRef = sanitizeReferrer(document.referrer);
+  const initialTitle = sanitizeText(document.title, 80);
+  const debugFields = isDebugVerify() ? { debug_mode: true } : {};
+
   window.gtag('consent', 'default', {
     analytics_storage: 'granted',
     ad_storage: 'denied',
@@ -197,17 +207,35 @@ export function initUrl2McpAnalytics() {
     ad_personalization: 'denied',
   });
   window.gtag('set', 'linker', { domains: LINKER_DOMAINS, accept_incoming: true });
+  window.gtag('set', {
+    send_page_view: false,
+    app_name: APP_NAME,
+    page_location: initialLoc,
+    page_path: initialPath,
+    page_referrer: initialRef,
+    page_title: initialTitle,
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false,
+    ...debugFields,
+  });
   window.gtag('js', new Date());
   window.gtag('config', MEASUREMENT_ID, {
+    send_page_view: false,
     app_name: APP_NAME,
     project_slug: 'url2mcp',
-    page_location: safePageLocation(),
-    page_path: currentSafeRoute(),
-    page_referrer: sanitizeReferrer(document.referrer),
+    page_location: initialLoc,
+    page_path: initialPath,
+    page_referrer: initialRef,
     allow_google_signals: false,
     allow_ad_personalization_signals: false,
     linker: { domains: LINKER_DOMAINS, accept_incoming: true },
-    ...(isDebugVerify() ? { debug_mode: true } : {}),
+    ...debugFields,
+  });
+  track('page_view', {
+    page_location: initialLoc,
+    page_path: initialPath,
+    page_referrer: initialRef,
+    page_title: initialTitle,
   });
 
   if (shouldLoadRemoteScript() && !document.querySelector('script[data-ga4-loader="true"]')) {
@@ -218,15 +246,22 @@ export function initUrl2McpAnalytics() {
     document.head.append(script);
   }
 
-  let lastRoute = currentSafeRoute();
+  let lastRoute = initialPath;
   function notifyRoute() {
     const next = currentSafeRoute();
     if (next === lastRoute) return;
     lastRoute = next;
-    track('page_view', {
-      page_location: safePageLocation(next),
+    const nextLoc = safePageLocation(next);
+    const nextTitle = sanitizeText(document.title, 80);
+    window.gtag('set', {
+      page_location: nextLoc,
       page_path: next,
-      page_title: sanitizeText(document.title, 80),
+      page_title: nextTitle,
+    });
+    track('page_view', {
+      page_location: nextLoc,
+      page_path: next,
+      page_title: nextTitle,
     });
   }
   const origPush = history.pushState;
