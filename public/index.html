@@ -385,7 +385,7 @@
             <dl>
               <div>
                 <dt><svg aria-hidden="true"><use href="/icons.svg#key"></use></svg>Your API key</dt>
-                <dd>This tab holds your key in memory only and passes it to Firecrawl for paid requests - never saved to D1, localStorage, or logs. No logins, cookies, or raw IP addresses are stored (free trial limits use a daily rotating one-way HMAC hash).</dd>
+                <dd>This tab holds your key in memory only and passes it to Firecrawl for paid requests - never saved to D1, localStorage, or logs. No logins or raw IP addresses are stored (free trial limits use a daily rotating one-way HMAC hash); the hosted site at url2mcp.devinpei.com uses Google Analytics cookies for anonymous page and click analytics (disabled automatically when Global Privacy Control is enabled).</dd>
               </div>
               <div>
                 <dt><svg aria-hidden="true"><use href="/icons.svg#globe"></use></svg>Public data</dt>
@@ -584,6 +584,7 @@ npx wrangler deploy</pre>
       </div>
     </dialog>
     <div id="copy-status" role="status" aria-live="polite"></div>
+    <script type="module" src="/ga4.js"></script>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/assets/system.js"></script>
     <script type="module" src="/assets/motion/motion.js"></script>
