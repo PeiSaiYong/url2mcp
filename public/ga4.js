@@ -43,6 +43,18 @@ export function sanitizeTargetHost(rawUrl) {
   }
 }
 
+export function extractSafeToolName(rawBody) {
+  if (typeof rawBody !== 'string') return '';
+  try {
+    const parsed = JSON.parse(rawBody);
+    if (parsed?.method && parsed.method !== 'tools/call') return null;
+    const name = typeof parsed?.params?.name === 'string' ? parsed.params.name.trim() : '';
+    return /^[a-z0-9_-]{2,48}$/i.test(name) && !/^fc-/i.test(name) ? name : '';
+  } catch {
+    return '';
+  }
+}
+
 export function sanitizeText(value, max = 80) {
   if (value == null) return '';
   return String(value)
@@ -279,6 +291,33 @@ export function initUrl2McpAnalytics() {
   window.addEventListener('popstate', notifyRoute);
   window.addEventListener('hashchange', notifyRoute);
 
+  // Only explicit user tool runs (form submit, key-dialog live resume, or tool dropdown change) count as tool_try
+  let allowNextToolTry = false;
+  let allowKeyResumeSubmit = false;
+  function armExplicitToolTry() {
+    allowNextToolTry = true;
+    queueMicrotask(() => {
+      allowNextToolTry = false;
+    });
+  }
+
+  document.addEventListener(
+    'submit',
+    (event) => {
+      const formId = event?.target && typeof event.target.id === 'string' ? event.target.id : '';
+      if (formId === 'key-form' && event.isTrusted) {
+        allowKeyResumeSubmit = true;
+        queueMicrotask(() => {
+          allowKeyResumeSubmit = false;
+        });
+      } else if (formId === 'tool-call-form' && (event.isTrusted || allowKeyResumeSubmit)) {
+        allowKeyResumeSubmit = false;
+        armExplicitToolTry();
+      }
+    },
+    true,
+  );
+
   // Track actual compile and live tool calls on successful same-origin fetch (never double-counted or blocked by key dialog)
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
@@ -299,15 +338,37 @@ export function initUrl2McpAnalytics() {
               action = { ui_section: 'compiler', element_type: 'api_action', element_id: 'compile_submit', element_label: 'Compile MCP', interaction_detail: host };
             }
           } else if (u.pathname.startsWith('/mcp/') || u.pathname.startsWith('/api/try')) {
-            action = { ui_section: 'playground', element_type: 'api_action', element_id: 'tool_try', element_label: 'Run MCP tool' };
+            const shouldTrackTry = allowNextToolTry;
+            allowNextToolTry = false;
+            if (shouldTrackTry) {
+              const safeTool = extractSafeToolName(init?.body);
+              if (safeTool !== null) {
+                action = {
+                  ui_section: 'playground',
+                  element_type: 'api_action',
+                  element_id: 'tool_try',
+                  element_label: 'Run MCP tool',
+                  ...(safeTool ? { interaction_detail: safeTool } : {}),
+                };
+              }
+            }
           }
         }
       } catch {}
       const promise = origFetch.apply(this, arguments);
       if (action && promise && typeof promise.then === 'function') {
-        promise.then((res) => {
-          if (res && res.ok) track('app_core_action', action);
-        }).catch(() => {});
+        promise
+          .then(async (res) => {
+            if (!res || !res.ok) return;
+            if (typeof res.clone === 'function') {
+              try {
+                const payload = await res.clone().json();
+                if (payload?.ok === false || payload?.error || payload?.result?.isError) return;
+              } catch {}
+            }
+            track('app_core_action', action);
+          })
+          .catch(() => {});
       }
       return promise;
     };
@@ -318,7 +379,7 @@ export function initUrl2McpAnalytics() {
     (event) => {
       if (!event.isTrusted) return;
       const target = event.target;
-      if (target instanceof HTMLSelectElement) {
+      if (typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement) {
         const val = /^[a-z0-9_-]{1,48}$/i.test(target.value) && !/^fc-/i.test(target.value) ? target.value : '';
         track('ui_click', {
           ui_section: 'playground',
@@ -327,6 +388,9 @@ export function initUrl2McpAnalytics() {
           element_label: sanitizeText(target.getAttribute('aria-label') || target.id || 'Select', 80),
           interaction_detail: val,
         });
+        if (target.id === 'tool-selector') {
+          armExplicitToolTry();
+        }
         if (target.id === 'source-select') {
           track('app_core_action', {
             ui_section: 'playground',
@@ -343,7 +407,7 @@ export function initUrl2McpAnalytics() {
             element_label: 'Select custom server',
           });
         }
-      } else if (target instanceof HTMLInputElement && target.type === 'checkbox') {
+      } else if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement && target.type === 'checkbox') {
         track('ui_click', {
           ui_section: target.closest('#compile-form') ? 'compiler' : 'playground',
           element_type: 'checkbox',
@@ -360,7 +424,7 @@ export function initUrl2McpAnalytics() {
     'click',
     (event) => {
       if (!event.isTrusted) return;
-      const target = event.target instanceof Element ? event.target : null;
+      const target = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
       if (!target) return;
       const el = target.closest('a[href], button, summary, [role="button"], [role="tab"]');
       if (!el) return;
