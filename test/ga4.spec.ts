@@ -232,10 +232,13 @@ describe("URL2MCP GA4 instrumentation", () => {
     expect(harness.getEvents("app_core_action")).toHaveLength(0);
   });
 
-  it("emits tool_try on trusted #tool-call-form submit and does not leak stale tokens when no fetch fires", async () => {
+  it("emits tool_try on trusted #tool-call-form submit across per-listener microtask checkpoints and expires when no fetch fires", async () => {
     const harness = setupMockBrowser();
 
     harness.dispatchDocument("submit", { isTrusted: true, target: { id: "tool-call-form" } });
+    // Simulate Chromium's WHATWG microtask checkpoint between capture (ga4.js) and target (app.js) listeners
+    await Promise.resolve();
+    await Promise.resolve();
     const req = harness.windowObj.fetch("/mcp/ycombinator", {
       method: "POST",
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_yc_companies" } }),
@@ -260,11 +263,15 @@ describe("URL2MCP GA4 instrumentation", () => {
     expect(harness.getEvents("app_core_action")).toHaveLength(1);
   });
 
-  it("emits tool_try when #key-form trusted submit synchronously resumes #tool-call-form via requestSubmit", async () => {
+  it("emits tool_try when #key-form trusted submit resumes #tool-call-form via requestSubmit across microtask checkpoints", async () => {
     const harness = setupMockBrowser();
 
     harness.dispatchDocument("submit", { isTrusted: true, target: { id: "key-form" } });
+    await Promise.resolve();
+    await Promise.resolve();
     harness.dispatchDocument("submit", { isTrusted: false, target: { id: "tool-call-form" } });
+    await Promise.resolve();
+    await Promise.resolve();
     const req = harness.windowObj.fetch("/mcp/ycombinator", {
       method: "POST",
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_yc_companies" } }),
@@ -278,11 +285,13 @@ describe("URL2MCP GA4 instrumentation", () => {
     expect(coreActions[0].params.interaction_detail).toBe("search_yc_companies");
   });
 
-  it("emits tool_try when a visitor explicitly changes #tool-selector", async () => {
+  it("emits tool_try when a visitor explicitly changes #tool-selector across per-listener microtask checkpoints", async () => {
     const harness = setupMockBrowser();
     const select = new harness.MockSelectElement("tool-selector", "search_ollama_models", "Tool");
 
     harness.dispatchDocument("change", { isTrusted: true, target: select });
+    await Promise.resolve();
+    await Promise.resolve();
     const req = harness.windowObj.fetch("/mcp/ollama", {
       method: "POST",
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_ollama_models" } }),

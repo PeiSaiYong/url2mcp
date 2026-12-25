@@ -291,14 +291,19 @@ export function initUrl2McpAnalytics() {
   window.addEventListener('popstate', notifyRoute);
   window.addEventListener('hashchange', notifyRoute);
 
-  // Only explicit user tool runs (form submit, key-dialog live resume, or tool dropdown change) count as tool_try
+  // Only explicit user tool runs (form submit, key-dialog live resume, or tool dropdown change) count as tool_try.
+  // Use macrotask setTimeout(..., 0) rather than queueMicrotask because browsers run a microtask checkpoint
+  // between capture-phase listeners (ga4.js) and target/bubble listeners (app.js).
   let allowNextToolTry = false;
   let allowKeyResumeSubmit = false;
+  let toolTryGen = 0;
+  let keyResumeGen = 0;
   function armExplicitToolTry() {
     allowNextToolTry = true;
-    queueMicrotask(() => {
-      allowNextToolTry = false;
-    });
+    const gen = ++toolTryGen;
+    setTimeout(() => {
+      if (toolTryGen === gen) allowNextToolTry = false;
+    }, 0);
   }
 
   document.addEventListener(
@@ -307,9 +312,10 @@ export function initUrl2McpAnalytics() {
       const formId = event?.target && typeof event.target.id === 'string' ? event.target.id : '';
       if (formId === 'key-form' && event.isTrusted) {
         allowKeyResumeSubmit = true;
-        queueMicrotask(() => {
-          allowKeyResumeSubmit = false;
-        });
+        const gen = ++keyResumeGen;
+        setTimeout(() => {
+          if (keyResumeGen === gen) allowKeyResumeSubmit = false;
+        }, 0);
       } else if (formId === 'tool-call-form' && (event.isTrusted || allowKeyResumeSubmit)) {
         allowKeyResumeSubmit = false;
         armExplicitToolTry();
